@@ -744,6 +744,25 @@ const BUILTIN_SCENARIOS = {
         `expected distance tooltip matching 距離: <n>m, got ${JSON.stringify(allTooltips)}`,
       ),
     );
+
+    const paneStyleBefore = await page.locator('.leaflet-map-pane').getAttribute('style');
+    await map.click({ button: 'right', position: { x: centerX + 220, y: centerY } });
+    await page.getByText('ここを中心に表示', { exact: true }).click();
+    await page.waitForFunction(
+      (before) => {
+        const pane = document.querySelector('.leaflet-map-pane');
+        return pane && pane.getAttribute('style') !== before;
+      },
+      paneStyleBefore,
+      { timeout: 5000 },
+    );
+    const paneStyleAfter = await page.locator('.leaflet-map-pane').getAttribute('style');
+    assertions.push(
+      assertCondition(
+        paneStyleBefore !== paneStyleAfter,
+        'expected map pane style to change after centering on right-clicked point',
+      ),
+    );
     await page.screenshot({ path: resolve(evidenceDir, 'after.png'), animations: 'disabled' });
 
     return {

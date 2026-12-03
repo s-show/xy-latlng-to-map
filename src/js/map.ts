@@ -94,6 +94,10 @@ export function createMapContext(
     }
   };
 
+  const centerMapOnPoint = (e: ContextMenuEvent): void => {
+    map.panTo(e.latlng);
+  };
+
   const showReinfolibInfoAtPoint = (e: ContextMenuEvent): void => {
     const selectMarkerIcon = doc.querySelector<HTMLSelectElement>('#select-marker-icon');
     if (selectMarkerIcon === null) {
@@ -166,6 +170,10 @@ export function createMapContext(
       {
         text: '不動産情報ライブラリの情報を表示',
         callback: showReinfolibInfoAtPoint,
+      },
+      {
+        text: 'ここを中心に表示',
+        callback: centerMapOnPoint,
       },
     ],
   }).setView(DEFAULT_CENTER, DEFAULT_ZOOM);

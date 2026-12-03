@@ -389,7 +389,7 @@ async function captureScreenshots(page) {
     .filter({ hasText: '不動産情報ライブラリ (用途地域)' })
     .locator('input')
     .check();
-  await page.locator('.leaflet-overlay-pane canvas').waitFor();
+  await page.locator('.leaflet-overlay-pane svg').waitFor();
   await page.mouse.move(600, 500);
   await page.waitForTimeout(1_000);
   await capture(page, '04-reinfolib-layer.png');
@@ -408,6 +408,13 @@ async function captureScreenshots(page) {
   await map.click({ button: 'right', position: { x: 870, y: 470 } });
   await page.getByText('この地点までの距離を計測', { exact: true }).click();
   await capture(page, '07-distance-measurement.png');
+
+  await reloadApplication(page);
+  await map.click({ button: 'right', position: { x: 420, y: 330 } });
+  await page.getByText('ここを中心に表示', { exact: true }).click();
+  await page.waitForTimeout(800);
+  await waitForMap(page);
+  await capture(page, '15-center-here.png');
 
   await reloadApplication(page);
   await openMenu(page);
