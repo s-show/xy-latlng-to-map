@@ -9,6 +9,7 @@ import { isNearlyEqual } from './nearlyEqual.js';
 import L, { Direction, LatLng } from 'leaflet';
 import { ContextMenuEvent } from './interface.js';
 import { hasLatLng, hasLatLngs } from './util.js';
+import { getScaledIcon, getZoomScale, registerScaledCircle, registerScaledMarker } from './zoomScale.js';
 
 export interface CircleDeps {
   readonly map: L.Map;
@@ -106,6 +107,9 @@ export function addCircle(
 ) {
   const validColor = isIconColor(markerColor) ? markerColor : 'red';
   const icons = deps.icons ?? defaultCenterMarkers;
+  const zoom = getZoomScale();
+  const baseIcon = icons[validColor];
+  const icon = getScaledIcon(baseIcon, zoom);
   const circleMenuItems = [
     {
       text: '円を削除',
@@ -133,7 +137,7 @@ export function addCircle(
     contextmenuItems: circleMenuItems,
   };
   const centerMarkerOption = {
-    icon: icons[validColor],
+    icon,
     attribution: 'centerMarker',
     contextmenu: true,
     contextmenuInheritItems: false,
@@ -158,9 +162,19 @@ export function addCircle(
     opacity: 1.0,
   };
 
+  const circle = L.circle(latlng, circleOption);
+  const marker = L.marker(latlng, centerMarkerOption);
+  // Leaflet's default circle weight is 3; circleOption never sets weight.
+  const baseWeight = circle.options.weight ?? 3;
+  if (zoom !== 1) {
+    circle.setStyle({ weight: baseWeight / zoom });
+  }
+  registerScaledCircle(circle, baseWeight);
+  registerScaledMarker(marker, baseIcon);
+
   return {
-    circle: L.circle(latlng, circleOption),
-    marker: L.marker(latlng, centerMarkerOption),
+    circle,
+    marker,
     tooltip: L.tooltip(latlng, tooltipOption),
   };
 }

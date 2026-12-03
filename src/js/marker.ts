@@ -10,6 +10,7 @@ import { isNearlyEqual } from './nearlyEqual.js';
 import L, { Marker, ContextMenuItemClickEvent } from 'leaflet';
 import { hasLatLng, hasLatLngs } from './util.js';
 import type { ConvertedPoint } from './conversion.js';
+import { getScaledIcon, getZoomScale, registerScaledMarker } from './zoomScale.js';
 
 export { isIconColor };
 export type { IconColor };
@@ -198,6 +199,8 @@ export function createMarker(
   deps: MarkerDeps,
 ): Marker {
   const icons = deps.icons ?? defaultMarkers;
+  const baseIcon = icons[color];
+  const icon = getScaledIcon(baseIcon, getZoomScale());
   const attribution = deps.attribution ?? 'marker';
   const onRemoveHandler = (e: ContextMenuItemClickEvent) =>
     removeSelectedMarker(e, {
@@ -238,18 +241,19 @@ export function createMarker(
       });
     }
     const markerOptions = {
-      icon: icons[color],
+      icon,
       attribution,
       contextmenu: true,
       contextmenuInheritItems: false,
       contextmenuItems,
     };
     const marker = L.marker([lat, lng], markerOptions);
+    registerScaledMarker(marker, baseIcon);
     return deps.title !== undefined ? marker.bindPopup(createSafePopupContent(deps.title)) : marker;
   }
 
   const markerOptions = {
-    icon: icons[color],
+    icon,
     attribution,
     contextmenu: true,
     contextmenuInheritItems: false,
@@ -260,5 +264,7 @@ export function createMarker(
       },
     ],
   };
-  return L.marker([lat, lng], markerOptions);
+  const marker = L.marker([lat, lng], markerOptions);
+  registerScaledMarker(marker, baseIcon);
+  return marker;
 }

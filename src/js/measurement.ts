@@ -1,6 +1,7 @@
 import 'leaflet-arrowheads';
 import { spheroid } from 'geo4326';
 import L from 'leaflet';
+import { getZoomScale, registerScaledMeasurePolyline } from './zoomScale.js';
 
 export interface MeasurePoints {
   start: L.LatLng | null;
@@ -47,6 +48,9 @@ export function measureLength(
   }
   const startLatLng = L.latLng(Number(points.start.lat), Number(points.start.lng));
   const endLatLng = L.latLng(Number(points.end.lat), Number(points.end.lng));
+  const zoom = getZoomScale();
+  const baseWeight = 4;
+  const baseArrowSizePx = 25;
   const polyline = L.polyline(
     [
       [startLatLng.lat, startLatLng.lng],
@@ -54,15 +58,16 @@ export function measureLength(
     ],
     {
       renderer: L.svg(),
-      weight: 4,
+      weight: baseWeight / zoom,
       color: '#696969',
       attribution: 'measurementPolyline',
     },
   );
   polyline.arrowheads({
     yawn: 45,
-    size: '25px',
+    size: `${baseArrowSizePx / zoom}px`,
   });
+  registerScaledMeasurePolyline(polyline, baseWeight, baseArrowSizePx);
   polyline.addTo(map);
   const distanceMeters = calculateDistanceMeters(startLatLng, endLatLng);
   const polylineTooltip = L.tooltip(
