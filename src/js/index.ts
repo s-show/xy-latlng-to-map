@@ -21,6 +21,7 @@ import { hasMarkerQueryParams } from './markerApiSchema.js';
 import { setupAddressSearch } from './addressSearchUi.js';
 import { setupPrint } from './print.js';
 import { addCircle } from './circle.js';
+import { setZoomScale, applyZoomScale } from './zoomScale.js';
 import { addPhotoPoint } from './importPhoto.js';
 import { isImageFile } from './isImageFile.js';
 import { splitDataByBlankRows } from './splitTableData.js';
@@ -344,8 +345,11 @@ export function bootstrapApp(options: BootstrapOptions = {}): AppHandle {
       'input',
       (e) => {
         if (e.currentTarget instanceof HTMLInputElement) {
+          const zoom = Number(e.currentTarget.value);
           mapDiv.style.transform = `scale(${e.currentTarget.value})`;
           zoomRangeValue.value = `${e.currentTarget.value}x`;
+          setZoomScale(zoom);
+          applyZoomScale(map, zoom);
         }
       },
       { signal },
