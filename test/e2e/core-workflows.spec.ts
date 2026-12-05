@@ -199,6 +199,7 @@ test.describe('xy-latlng-to-map core workflows (offline mocked)', () => {
     const popup = page.locator('.reinfolib-popup');
     await expect(popup).toContainText('都市計画区域/区域区分');
     await expect(popup).toContainText('市街化区域');
+    await expect(popup).toContainText('区域区分（内訳）');
     await expect(popup).toContainText('商業地域');
     await expect(popup).toContainText('500%');
     await expect(page.locator('#reinfolib-print-info')).toHaveClass(/reinfolib-print-grid--has-content/);
