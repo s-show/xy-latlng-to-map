@@ -143,6 +143,7 @@ const COMMON_FIELD_LABELS: Record<string, string> = {
 const LAYER_FIELD_LABELS: Partial<Record<ReinfolibApiId, Record<string, string>>> = {
   XKT001: {
     area_classification_ja: '区域区分',
+    kubun_id: '区域区分（内訳）',
   },
   XKT002: {
     use_area_ja: '用途地域',
@@ -181,6 +182,15 @@ const EXCLUDED_KEYS = new Set([
 // 人間が読める文言に変換する（MLITのAPIマニュアル自体にはコードの意味の
 // 詳細が記載されていないため、利用者から提供されたコード表を用いる）。
 const LAYER_VALUE_LABELS: Partial<Record<ReinfolibApiId, Record<string, Record<string, string>>>> = {
+  // XKT001 の kubun_id は都市計画区域内の区域区分（市街化区域 / 市街化調整区域 / 非線引き区域）を表す。
+  // APIマニュアルにコード表は載っていないため、コードは利用者から提供された表で変換する。
+  XKT001: {
+    kubun_id: {
+      '21': '非線引き区域',
+      '22': '市街化区域',
+      '23': '市街化調整区域',
+    },
+  },
   XKT029: {
     A33_001: {
       '1': '急傾斜地の崩壊',
@@ -228,6 +238,11 @@ function formatIntegerPercent(value: unknown): string {
 }
 
 const LAYER_VALUE_FORMATTERS: Partial<Record<ReinfolibApiId, Record<string, (value: unknown) => string>>> = {
+  XKT001: {
+    // area_classification_ja は市街化区域・市街化調整区域など内側の区域区分が返るため、
+    // 外側の区域区分（都市計画区域）を固定で表示する（内訳は kubun_id 由来の行で別途表示）
+    area_classification_ja: () => '都市計画区域',
+  },
   XKT002: {
     u_floor_area_ratio_ja: formatIntegerPercent,
     u_building_coverage_ratio_ja: formatIntegerPercent,
@@ -294,6 +309,21 @@ interface GeoJsonFeatureCollectionLike {
   features?: GeoJsonFeatureLike[];
 }
 
+// XKT001 は「都市計画区域」の外側ポリゴン（kubun_id 21）と、市街化区域（22）・市街化調整区域（23）の
+// 内側ポリゴンが入れ子状に重なる構造。両方に点が入っていても、内側（具体的な区域区分）を優先する。
+function pickMostSpecificFeature(features: GeoJsonFeatureLike[], point: Position): GeoJsonFeatureLike | undefined {
+  const matched = features.filter((feature) => isPointInGeometry(point, feature.geometry));
+  if (matched.length <= 1) {
+    return matched[0];
+  }
+  return (
+    matched.find((feature) => {
+      const kubunId = String(feature.properties?.kubun_id);
+      return kubunId === '22' || kubunId === '23';
+    }) ?? matched[0]
+  );
+}
+
 async function fetchLayerPointInfo(
   baseUrl: string,
   definition: ReinfolibLayerDefinition,
@@ -309,7 +339,7 @@ async function fetchLayerPointInfo(
     }
     const data = (await response.json()) as GeoJsonFeatureCollectionLike;
     const features = Array.isArray(data.features) ? data.features : [];
-    const matched = features.find((feature) => isPointInGeometry(point, feature.geometry));
+    const matched = pickMostSpecificFeature(features, point);
     const asOfSource = matched ?? features[0];
     return {
       definition,
@@ -336,7 +366,16 @@ function buildLayerInfoInnerHtml(info: LayerPointInfo): string {
     return `${heading}<p class="reinfolib-info__empty">指定無し</p>`;
   }
   const rows = Object.entries(properties)
-    .filter(([key, value]) => !EXCLUDED_KEYS.has(key) && value !== '' && value !== null && value !== undefined)
+    .filter(([key, value]) => {
+      if (value === '' || value === null || value === undefined) {
+        return false;
+      }
+      // XKT001 では kubun_id を区域区分の内訳として表示する
+      if (key === 'kubun_id' && definition.apiId === 'XKT001') {
+        return true;
+      }
+      return !EXCLUDED_KEYS.has(key);
+    })
     .map(([key, value]) => {
       const label = labelForKey(definition.apiId, key, definition.name);
       const displayValue = displayValueForKey(definition.apiId, key, value);

@@ -7,6 +7,7 @@ const REINFOLIB_FIXTURES: Record<string, Record<string, string>> = {
   XKT001: {
     _index: 'bs001_city_planning_202609010900',
     area_classification_ja: '市街化区域',
+    kubun_id: '22',
   },
   XKT002: {
     _index: 'bs001_use_area_202609010900',

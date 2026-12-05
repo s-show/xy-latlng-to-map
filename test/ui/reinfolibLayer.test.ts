@@ -221,6 +221,34 @@ describe('buildCombinedPopupHtml', () => {
     expect(html).toContain('工業地域');
   });
 
+  it('XKT001 は kubun_id から市街化区域・市街化調整区域・非線引き区域を表示する', () => {
+    const cases: Array<[string, string]> = [
+      ['21', '非線引き区域'],
+      ['22', '市街化区域'],
+      ['23', '市街化調整区域'],
+    ];
+    for (const [kubunId, expected] of cases) {
+      // area_classification_ja は内側の区域区分（市街化区域など）を返しうる
+      const html = buildCombinedPopupHtml([
+        { definition: xkt001, properties: { area_classification_ja: '市街化区域', kubun_id: kubunId }, asOf: null },
+      ]);
+      expect(html).toContain('区域区分（内訳）');
+      expect(html).toContain(expected);
+      // 区域区分行は内側の区域区分に関わらず「都市計画区域」を表示する
+      expect(html).toContain('<td>都市計画区域</td>');
+      expect(html).not.toContain('<td>' + kubunId + '</td>');
+    }
+  });
+
+  it('XKT001 以外のレイヤーでは kubun_id を表示しない', () => {
+    const html = buildCombinedPopupHtml([
+      { definition: xkt002, properties: { kubun_id: 22, use_area_ja: '工業地域' }, asOf: null },
+    ]);
+    expect(html).not.toContain('市街化区域');
+    expect(html).not.toContain('>22<');
+    expect(html).toContain('工業地域');
+  });
+
   it('土砂災害警戒区域のコード値は指定されたコード表に基づき日本語表記に変換する', () => {
     const xkt029 = REINFOLIB_LAYER_DEFINITIONS.find((d) => d.apiId === 'XKT029')!;
     const results: LayerPointInfo[] = [
@@ -385,5 +413,52 @@ describe('createReinfolibInfoHandler', () => {
     expect(printCells[0]).toContain('情報を取得できませんでした');
     expect(printCells[0]).not.toContain('指定無し');
     expect(printCells[2]).toContain('指定無し');
+  });
+
+  it('外側の「都市計画区域」ポリゴンと内側の「市街化区域」ポリゴンが重なる場合は内側の区域区分を優先する', async () => {
+    document.body.innerHTML = `<div id="map"></div><div id="${PRINT_INFO_CONTAINER_ID}"></div>`;
+    const map = L.map('map', {
+      center: [35.68, 139.76],
+      zoom: 14,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      contextmenu: false,
+      contextmenuItems: [],
+    });
+    const outer21 = {
+      type: 'Polygon',
+      coordinates: [[[139.0, 35.0], [139.0, 36.0], [140.0, 36.0], [140.0, 35.0], [139.0, 35.0]]],
+    };
+    const inner22 = {
+      type: 'Polygon',
+      coordinates: [[[139.6, 35.6], [139.6, 35.8], [139.8, 35.8], [139.8, 35.6], [139.6, 35.6]]],
+    };
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/XKT001/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            features: [
+              { geometry: outer21, properties: { _index: 'bs001_city_planning_202609010900', kubun_id: 21, area_classification_ja: '都市計画区域' } },
+              { geometry: inner22, properties: { _index: 'bs001_city_planning_202609010900', kubun_id: 22, area_classification_ja: '市街化区域' } },
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ features: [] }) };
+    }) as unknown as typeof fetch;
+
+    createReinfolibInfoHandler(map, 'https://proxy.invalid')(L.latLng(35.68, 139.76));
+
+    const sectionTexts = await waitFor(() => {
+      const sections = [...document.querySelectorAll('.reinfolib-popup__section')];
+      expect(sections).toHaveLength(REINFOLIB_LAYER_DEFINITIONS.length);
+      return sections.map((section) => section.textContent ?? '');
+    });
+    const [xkt001Section] = sectionTexts;
+    expect(xkt001Section).toContain('市街化区域');
+    expect(xkt001Section).not.toContain('非線引き区域');
   });
 });
