@@ -469,9 +469,9 @@ describe('getReinfolibFeatureStyle', () => {
   it('XKT001 は kubun_id ごとに塗り分けられる', () => {
     expect(getReinfolibFeatureStyle('XKT001', { kubun_id: 21 })).toEqual({
       color: '#646464',
-      weight: 1,
-      fillColor: '#c8c8c8',
-      fillOpacity: 0.5,
+      weight: 2,
+      fill: false,
+      dashArray: '10 3 2 3',
     });
     expect(getReinfolibFeatureStyle('XKT001', { kubun_id: '22' })).toEqual({
       color: '#ffa0e6',
@@ -534,6 +534,12 @@ describe('buildReinfolibLegendHtml', () => {
     expect(html).toContain('都市計画区域');
     expect(html).toContain('市街化区域');
     expect(html).toContain('市街化調整区域');
+  });
+
+  it('XKT001 の都市計画区域は塗り潰しではなく一点鎖線の見本で表示する', () => {
+    const html = buildReinfolibLegendHtml(['XKT001']);
+    expect(html).toContain('reinfolib-legend__swatch--outline');
+    expect(html).toContain('stroke-dasharray');
   });
 
   it('空配列を渡すと凡例は空セクションのみ', () => {

@@ -53,8 +53,10 @@ function escapeHtml(value: string): string {
 export interface ReinfolibFeatureStyle {
   color: string;
   weight: number;
-  fillColor: string;
-  fillOpacity: number;
+  fillColor?: string;
+  fillOpacity?: number;
+  fill?: boolean;
+  dashArray?: string;
 }
 
 // MLIT 凡例に合わせた色指定。XKT002 は区分ごとの色、XKT001 は kubun_id ごとの色を持つ。
@@ -68,7 +70,8 @@ const FALLBACK_STYLES: Record<ReinfolibApiId, ReinfolibFeatureStyle> = {
 };
 
 const XKT001_STYLES: Record<string, ReinfolibFeatureStyle> = {
-  '21': { color: '#646464', weight: 1, fillColor: '#c8c8c8', fillOpacity: 0.5 },
+  // 都市計画区域（非線引き区域）は塗り潰しではなく一点鎖線の枠線で囲む表現とする。
+  '21': { color: '#646464', weight: 2, fill: false, dashArray: '10 3 2 3' },
   '22': { color: '#ffa0e6', weight: 1, fillColor: '#fffbae', fillOpacity: 0.5 },
   '23': { color: '#ffa0e6', weight: 1, fillColor: '#dcdcdc', fillOpacity: 0.5 },
 };
@@ -119,12 +122,14 @@ export interface ReinfolibLegendEntry {
   color: string;
   borderColor: string;
   fillOpacity: number;
+  // true の場合は塗り潰しではなく一点鎖線の枠で表示する。
+  outline?: boolean;
 }
 
 // MLIT 凡例に合わせた凡例エントリ。
 export const REINFOLIB_LEGEND_ENTRIES: Record<ReinfolibApiId, ReinfolibLegendEntry[]> = {
   XKT001: [
-    { label: '都市計画区域', color: '#c8c8c8', borderColor: '#646464', fillOpacity: 0.5 },
+    { label: '都市計画区域', color: '#c8c8c8', borderColor: '#646464', fillOpacity: 0.5, outline: true },
     { label: '市街化区域', color: '#fffbae', borderColor: '#ffa0e6', fillOpacity: 0.5 },
     { label: '市街化調整区域', color: '#dcdcdc', borderColor: '#ffa0e6', fillOpacity: 0.5 },
   ],
@@ -158,12 +163,12 @@ export function buildReinfolibLegendHtml(apiIds: ReinfolibApiId[]): string {
         return null;
       }
       const items = REINFOLIB_LEGEND_ENTRIES[apiId]
-        .map(
-          (entry) =>
-            `<li class="reinfolib-legend__item">` +
-            `<span class="reinfolib-legend__swatch" style="background-color: ${escapeHtml(entry.color)}; border-color: ${escapeHtml(entry.borderColor)}; opacity: ${entry.fillOpacity};"></span>` +
-            `<span class="reinfolib-legend__label">${escapeHtml(entry.label)}</span></li>`,
-        )
+        .map((entry) => {
+          const swatch = entry.outline
+            ? `<svg class="reinfolib-legend__swatch reinfolib-legend__swatch--outline" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" fill="none" stroke="${escapeHtml(entry.borderColor)}" stroke-width="2" stroke-dasharray="5 2 1.5 2"/></svg>`
+            : `<span class="reinfolib-legend__swatch" style="background-color: ${escapeHtml(entry.color)}; border-color: ${escapeHtml(entry.borderColor)}; opacity: ${entry.fillOpacity};"></span>`;
+          return `<li class="reinfolib-legend__item">${swatch}<span class="reinfolib-legend__label">${escapeHtml(entry.label)}</span></li>`;
+        })
         .join('');
       return `<section class="reinfolib-legend__layer"><p class="reinfolib-legend__layer-name">${escapeHtml(definition.name)}</p><ul class="reinfolib-legend__list">${items}</ul></section>`;
     })

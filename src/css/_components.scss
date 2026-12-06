@@ -488,6 +488,13 @@
     height: 0.9rem;
     border: 1px solid;
   }
+
+  &__swatch--outline {
+    border: none;
+    flex: 0 0 14px;
+    width: 14px;
+    height: 14px;
+  }
 }
 
 // 凡例を住所検索欄から離す
