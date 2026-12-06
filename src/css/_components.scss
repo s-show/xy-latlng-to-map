@@ -432,3 +432,72 @@
     break-inside: avoid;
   }
 }
+
+// 不動産情報ライブラリ 凡例（地図の左上）
+// --------------------------------------------------------------------------
+.reinfolib-legend {
+  padding: 0.4rem 0.5rem;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  max-height: 45vh;
+  overflow-y: auto;
+
+  &__title {
+    margin: 0 0 0.25rem;
+    font-weight: 700;
+  }
+
+  &__layer {
+    margin-top: 0.35rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid #ddd;
+
+    &:first-of-type {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+    }
+  }
+
+  &__layer-name {
+    margin: 0 0 0.15rem;
+    font-weight: 600;
+  }
+
+  &__list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+  }
+
+  &__item {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  &__swatch {
+    flex: 0 0 0.9rem;
+    width: 0.9rem;
+    height: 0.9rem;
+    border: 1px solid;
+  }
+
+  &__swatch--outline {
+    border: none;
+    flex: 0 0 14px;
+    width: 14px;
+    height: 14px;
+  }
+}
+
+// 凡例を住所検索欄から離す
+.leaflet-top .leaflet-control.reinfolib-legend-control {
+  margin-top: 48px;
+}
