@@ -27,11 +27,11 @@ interface ReinfolibLayerDefinition {
 // レイヤーごとの表示名・塗り色（色分けは地図上での視覚的な補助であり、
 // 詳細な属性情報はクリック時のポップアップで確認する運用とする）。
 export const REINFOLIB_LAYER_DEFINITIONS: ReinfolibLayerDefinition[] = [
-  { apiId: 'XKT001', name: '都市計画区域/区域区分', color: '#1f77b4' },
-  { apiId: 'XKT002', name: '用途地域', color: '#ff7f0e' },
-  { apiId: 'XKT014', name: '防火・準防火地域', color: '#d62728' },
-  { apiId: 'XKT023', name: '地区計画', color: '#2ca02c' },
-  { apiId: 'XKT024', name: '高度利用地区', color: '#9467bd' },
+  { apiId: 'XKT001', name: '都市計画区域/区域区分', color: '#c8c8c8' },
+  { apiId: 'XKT002', name: '用途地域', color: '#c8c8c8' },
+  { apiId: 'XKT014', name: '防火・準防火地域', color: '#ff0066' },
+  { apiId: 'XKT023', name: '地区計画', color: '#874b32' },
+  { apiId: 'XKT024', name: '高度利用地区', color: '#ffa500' },
   { apiId: 'XKT029', name: '土砂災害警戒区域', color: '#8c564b' },
 ];
 
@@ -44,6 +44,131 @@ function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/* ------------------------------------------------------------------------
+ * 塗り分け・凡例
+ * ---------------------------------------------------------------------- */
+
+export interface ReinfolibFeatureStyle {
+  color: string;
+  weight: number;
+  fillColor: string;
+  fillOpacity: number;
+}
+
+// MLIT 凡例に合わせた色指定。XKT002 は区分ごとの色、XKT001 は kubun_id ごとの色を持つ。
+const FALLBACK_STYLES: Record<ReinfolibApiId, ReinfolibFeatureStyle> = {
+  XKT001: { color: '#646464', weight: 1, fillColor: '#c8c8c8', fillOpacity: 0.5 },
+  XKT002: { color: '#000000', weight: 1, fillColor: '#c8c8c8', fillOpacity: 0.3 },
+  XKT014: { color: '#ff0066', weight: 1, fillColor: '#ff0066', fillOpacity: 0.3 },
+  XKT023: { color: '#874b32', weight: 1, fillColor: '#874b32', fillOpacity: 0.3 },
+  XKT024: { color: '#000000', weight: 1, fillColor: '#ffa500', fillOpacity: 0.3 },
+  XKT029: { color: '#8c564b', weight: 1, fillColor: '#8c564b', fillOpacity: 0.3 },
+};
+
+const XKT001_STYLES: Record<string, ReinfolibFeatureStyle> = {
+  '21': { color: '#646464', weight: 1, fillColor: '#c8c8c8', fillOpacity: 0.5 },
+  '22': { color: '#ffa0e6', weight: 1, fillColor: '#fffbae', fillOpacity: 0.5 },
+  '23': { color: '#ffa0e6', weight: 1, fillColor: '#dcdcdc', fillOpacity: 0.5 },
+};
+
+const XKT002_STYLES: Record<string, ReinfolibFeatureStyle> = Object.fromEntries(
+  [
+    ['第１種低層住居専用地域', '#00ff99'],
+    ['第２種低層住居専用地域', '#00552e'],
+    ['第１種中高層住居専用地域', '#92d050'],
+    ['第２種中高層住居専用地域', '#ccff99'],
+    ['第１種住居地域', '#ffff66'],
+    ['第２種住居地域', '#ffcc99'],
+    ['準住居地域', '#ffcc66'],
+    ['田園住居地域', '#806000'],
+    ['近隣商業地域', '#ff66cc'],
+    ['商業地域', '#ff0066'],
+    ['準工業地域', '#9900ff'],
+    ['工業地域', '#ccffff'],
+    ['工業専用地域', '#33ccff'],
+  ].map(([label, fill]) => [
+    label,
+    { color: '#000000', weight: 1, fillColor: fill, fillOpacity: 0.3 },
+  ]),
+);
+
+// MLIT 凡例に合わせた属性ごとのスタイルを返す。未知の区分はレイヤー基準色にフォールバックする。
+export function getReinfolibFeatureStyle(
+  apiId: ReinfolibApiId,
+  properties: Record<string, unknown> | null | undefined,
+): ReinfolibFeatureStyle {
+  const props = properties ?? {};
+  if (apiId === 'XKT001') {
+    const style = XKT001_STYLES[String(props.kubun_id ?? '')];
+    if (style) {
+      return style;
+    }
+  } else if (apiId === 'XKT002') {
+    const style = XKT002_STYLES[String(props.use_area_ja ?? '')];
+    if (style) {
+      return style;
+    }
+  }
+  return FALLBACK_STYLES[apiId];
+}
+
+export interface ReinfolibLegendEntry {
+  label: string;
+  color: string;
+  borderColor: string;
+  fillOpacity: number;
+}
+
+// MLIT 凡例に合わせた凡例エントリ。
+export const REINFOLIB_LEGEND_ENTRIES: Record<ReinfolibApiId, ReinfolibLegendEntry[]> = {
+  XKT001: [
+    { label: '都市計画区域', color: '#c8c8c8', borderColor: '#646464', fillOpacity: 0.5 },
+    { label: '市街化区域', color: '#fffbae', borderColor: '#ffa0e6', fillOpacity: 0.5 },
+    { label: '市街化調整区域', color: '#dcdcdc', borderColor: '#ffa0e6', fillOpacity: 0.5 },
+  ],
+  XKT002: [
+    ['第１種低層住居専用地域', '#00ff99'],
+    ['第２種低層住居専用地域', '#00552e'],
+    ['第１種中高層住居専用地域', '#92d050'],
+    ['第２種中高層住居専用地域', '#ccff99'],
+    ['第１種住居地域', '#ffff66'],
+    ['第２種住居地域', '#ffcc99'],
+    ['準住居地域', '#ffcc66'],
+    ['田園住居地域', '#806000'],
+    ['近隣商業地域', '#ff66cc'],
+    ['商業地域', '#ff0066'],
+    ['準工業地域', '#9900ff'],
+    ['工業地域', '#ccffff'],
+    ['工業専用地域', '#33ccff'],
+  ].map(([label, color]) => ({ label, color, borderColor: '#000000', fillOpacity: 0.3 })),
+  XKT014: [{ label: '防火・準防火地域', color: '#ff0066', borderColor: '#ff0066', fillOpacity: 0.3 }],
+  XKT023: [{ label: '地区計画', color: '#874b32', borderColor: '#874b32', fillOpacity: 0.3 }],
+  XKT024: [{ label: '高度利用地区', color: '#ffa500', borderColor: '#000000', fillOpacity: 0.3 }],
+  XKT029: [{ label: '土砂災害警戒区域', color: '#8c564b', borderColor: '#8c564b', fillOpacity: 0.3 }],
+};
+
+// ON になっている不動産情報ライブラリレイヤーの凡例 HTML を組み立てる。
+export function buildReinfolibLegendHtml(apiIds: ReinfolibApiId[]): string {
+  const sections = apiIds
+    .map((apiId) => {
+      const definition = REINFOLIB_LAYER_DEFINITIONS.find((d) => d.apiId === apiId);
+      if (!definition) {
+        return null;
+      }
+      const items = REINFOLIB_LEGEND_ENTRIES[apiId]
+        .map(
+          (entry) =>
+            `<li class="reinfolib-legend__item">` +
+            `<span class="reinfolib-legend__swatch" style="background-color: ${escapeHtml(entry.color)}; border-color: ${escapeHtml(entry.borderColor)}; opacity: ${entry.fillOpacity};"></span>` +
+            `<span class="reinfolib-legend__label">${escapeHtml(entry.label)}</span></li>`,
+        )
+        .join('');
+      return `<section class="reinfolib-legend__layer"><p class="reinfolib-legend__layer-name">${escapeHtml(definition.name)}</p><ul class="reinfolib-legend__list">${items}</ul></section>`;
+    })
+    .filter((section): section is string => section !== null);
+  return `<div class="reinfolib-legend"><p class="reinfolib-legend__title">凡例</p>${sections.join('')}</div>`;
 }
 
 /* ------------------------------------------------------------------------
@@ -543,12 +668,11 @@ class ReinfolibTileLayer extends L.GridLayer {
         if (!this.loadedTiles.has(key)) {
           this.loadedTiles.add(key);
           L.geoJSON(data, {
-            style: () => ({
-              color: this.definition.color,
-              weight: 1,
-              fillColor: this.definition.color,
-              fillOpacity: 0.3,
-            }),
+            style: (feature) =>
+              getReinfolibFeatureStyle(
+                this.definition.apiId,
+                feature?.properties as Record<string, unknown> | undefined,
+              ),
           }).addTo(this.featureGroup);
         }
         done(undefined, tile);

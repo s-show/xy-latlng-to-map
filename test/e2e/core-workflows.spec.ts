@@ -254,4 +254,38 @@ test.describe('xy-latlng-to-map core workflows (offline mocked)', () => {
     expect(diagnostics.pageErrors).toEqual([]);
     expect(diagnostics.blockedExternalRequests).toEqual([]);
   });
+  test('shows legend for enabled reinfolib layers and hides it when all are disabled', async ({
+    context,
+    page,
+    baseURL,
+  }) => {
+    const diagnostics = await installOfflineMocks(context, page, baseURL!);
+    await page.goto('/', { waitUntil: 'networkidle' });
+    await waitForMapReady(page);
+
+    const legend = page.locator('.reinfolib-legend-control');
+    await expect(legend).toBeHidden();
+
+    const toggleOverlay = async (labelName: string): Promise<void> => {
+      const label = page.locator('.leaflet-control-layers-list label', { hasText: labelName });
+      await label.locator('input[type=checkbox]').evaluate((el: HTMLInputElement) => el.click());
+    };
+    await toggleOverlay('都市計画区域/区域区分');
+    await expect(legend).toBeVisible();
+    await expect(legend).toContainText('都市計画区域');
+    await expect(legend).toContainText('市街化区域');
+    await expect(legend).toContainText('市街化調整区域');
+
+    await toggleOverlay('用途地域');
+    await expect(legend).toContainText('工業専用地域');
+
+    await toggleOverlay('都市計画区域/区域区分');
+    await expect(legend).toContainText('用途地域');
+    await toggleOverlay('用途地域');
+    await expect(legend).toBeHidden();
+
+    expect(diagnostics.consoleErrors).toEqual([]);
+    expect(diagnostics.pageErrors).toEqual([]);
+    expect(diagnostics.blockedExternalRequests).toEqual([]);
+  });
 });

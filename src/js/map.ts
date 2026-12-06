@@ -4,7 +4,13 @@ import { createMarkerIcons } from './mapIcons.js';
 import type { MapIcons } from './mapIcons.js';
 import { createMeasurementState, measureLength } from './measurement.js';
 import type { MeasurementState } from './measurement.js';
-import { getReinfolibOverlays, createReinfolibInfoHandler } from './reinfolibLayer.js';
+import {
+  getReinfolibOverlays,
+  createReinfolibInfoHandler,
+  buildReinfolibLegendHtml,
+  REINFOLIB_LAYER_DEFINITIONS,
+  type ReinfolibApiId,
+} from './reinfolibLayer.js';
 import 'leaflet-contextmenu';
 import L from 'leaflet';
 import { ContextMenuEvent } from './interface.js';
@@ -185,6 +191,25 @@ export function createMapContext(
 
   let layersControl = L.control.layers(baseMapsWithoutGoogle, reinfolibOverlays).addTo(map);
   gsiStandard.addTo(map);
+
+  const legendContainer = L.DomUtil.create('div', 'reinfolib-legend-control');
+  const refreshLegend = (): void => {
+    const activeIds: ReinfolibApiId[] = [];
+    for (const definition of REINFOLIB_LAYER_DEFINITIONS) {
+      const overlay = reinfolibOverlays[`不動産情報ライブラリ (${definition.name})`];
+      if (overlay && map.hasLayer(overlay)) {
+        activeIds.push(definition.apiId);
+      }
+    }
+    legendContainer.innerHTML = buildReinfolibLegendHtml(activeIds);
+    legendContainer.style.display = activeIds.length === 0 ? 'none' : '';
+  };
+  const legendControl = new L.Control({ position: 'topleft' });
+  legendControl.onAdd = () => legendContainer;
+  legendControl.addTo(map);
+  map.on('layeradd', refreshLegend);
+  map.on('layerremove', refreshLegend);
+  refreshLegend();
 
   // Google Maps API 読み込み完了後に Google Maps レイヤーを追加
   void (async () => {

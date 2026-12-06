@@ -28,6 +28,8 @@ import {
   extractAsOfFromIndex,
   buildCombinedPopupHtml,
   buildPrintGridHtml,
+  getReinfolibFeatureStyle,
+  buildReinfolibLegendHtml,
   LayerPointInfo,
 } from '../../src/js/reinfolibLayer.js';
 
@@ -460,5 +462,89 @@ describe('createReinfolibInfoHandler', () => {
     const [xkt001Section] = sectionTexts;
     expect(xkt001Section).toContain('市街化区域');
     expect(xkt001Section).not.toContain('非線引き区域');
+  });
+});
+
+describe('getReinfolibFeatureStyle', () => {
+  it('XKT001 は kubun_id ごとに塗り分けられる', () => {
+    expect(getReinfolibFeatureStyle('XKT001', { kubun_id: 21 })).toEqual({
+      color: '#646464',
+      weight: 1,
+      fillColor: '#c8c8c8',
+      fillOpacity: 0.5,
+    });
+    expect(getReinfolibFeatureStyle('XKT001', { kubun_id: '22' })).toEqual({
+      color: '#ffa0e6',
+      weight: 1,
+      fillColor: '#fffbae',
+      fillOpacity: 0.5,
+    });
+    expect(getReinfolibFeatureStyle('XKT001', { kubun_id: '23' })).toEqual({
+      color: '#ffa0e6',
+      weight: 1,
+      fillColor: '#dcdcdc',
+      fillOpacity: 0.5,
+    });
+  });
+
+  it('XKT001 で kubun_id が未知の場合は基準色にフォールバックする', () => {
+    const style = getReinfolibFeatureStyle('XKT001', { kubun_id: '99' });
+    expect(style.fillColor).toBe('#c8c8c8');
+    expect(style.fillOpacity).toBe(0.5);
+  });
+
+  it('XKT002 は用途地域区分ごとに塗り分けられる', () => {
+    const style = getReinfolibFeatureStyle('XKT002', { use_area_ja: '工業地域' });
+    expect(style).toEqual({ color: '#000000', weight: 1, fillColor: '#ccffff', fillOpacity: 0.3 });
+  });
+
+  it('XKT002 で用途地域が未知の場合は基準色にフォールバックする', () => {
+    const style = getReinfolibFeatureStyle('XKT002', { use_area_ja: '未登録区分' });
+    expect(style.fillColor).toBe('#c8c8c8');
+    expect(style.fillOpacity).toBe(0.3);
+  });
+
+  it('XKT014/023/024/029 は単色で返す', () => {
+    expect(getReinfolibFeatureStyle('XKT014', { fire_prevention_ja: '防火地域' }).fillColor).toBe('#ff0066');
+    expect(getReinfolibFeatureStyle('XKT023', { plan_name: 'x' }).fillColor).toBe('#874b32');
+    expect(getReinfolibFeatureStyle('XKT024', {}).fillColor).toBe('#ffa500');
+    expect(getReinfolibFeatureStyle('XKT029', { A33_001: '1' }).fillColor).toBe('#8c564b');
+  });
+});
+
+describe('buildReinfolibLegendHtml', () => {
+  it('指定したレイヤー分の凡例を定義順に出力する', () => {
+    const html = buildReinfolibLegendHtml(['XKT002', 'XKT029']);
+    expect(html).toContain('用途地域');
+    expect(html).toContain('土砂災害警戒区域');
+    expect(html.indexOf('用途地域')).toBeLessThan(html.indexOf('土砂災害警戒区域'));
+  });
+
+  it('XKT002 は 12 区分の色見本を出力する', () => {
+    const html = buildReinfolibLegendHtml(['XKT002']);
+    const swatches = document.createElement('div');
+    swatches.innerHTML = html;
+    expect(swatches.querySelectorAll('.reinfolib-legend__item')).toHaveLength(13);
+    expect(html).toContain('第１種低層住居専用地域');
+    expect(html).toContain('工業専用地域');
+  });
+
+  it('XKT001 は都市計画区域・市街化区域・市街化調整区域の3色を出力する', () => {
+    const html = buildReinfolibLegendHtml(['XKT001']);
+    expect(html).toContain('都市計画区域');
+    expect(html).toContain('市街化区域');
+    expect(html).toContain('市街化調整区域');
+  });
+
+  it('空配列を渡すと凡例は空セクションのみ', () => {
+    const html = buildReinfolibLegendHtml([]);
+    expect(html).toContain('凡例');
+    expect(html).not.toContain('reinfolib-legend__layer');
+  });
+
+  it('属性値をエスケープする', () => {
+    const html = buildReinfolibLegendHtml(['XKT029']);
+    expect(html).not.toContain('<script');
+    expect(html).toContain('土砂災害警戒区域');
   });
 });
