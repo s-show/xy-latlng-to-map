@@ -234,6 +234,113 @@ interface GeoJsonGeometryLike {
   coordinates: unknown;
 }
 
+/* ------------------------------------------------------------------------
+ * XKT001 都市計画区域（kubun_id=21）の一点鎖線フレーム
+ * ---------------------------------------------------------------------- */
+
+// タイル境界上の線分と判定するための許容誤差（度）。タイル境界の座標はタイルに
+// 合わせてクリップされた結果で、手計算のタイル境界とわずかにずれうるため。
+const TILE_EDGE_TOLERANCE = 1e-5;
+
+interface TileBounds {
+  minLng: number;
+  maxLng: number;
+  minLat: number;
+  maxLat: number;
+}
+
+function mercatorLat(yTile: number, tileCount: number): number {
+  const rad = Math.atan(Math.sinh(Math.PI * (1 - (2 * yTile) / tileCount)));
+  return (rad * 180) / Math.PI;
+}
+
+// ワールド系 XYZ タイルの有界矩形（緯度経度）。y は増えるほど緯度が下がる。
+export function getTileBounds(tile: TileCoords, zoom: number): TileBounds {
+  const n = 2 ** zoom;
+  return {
+    minLng: (tile.x / n) * 360 - 180,
+    maxLng: ((tile.x + 1) / n) * 360 - 180,
+    maxLat: mercatorLat(tile.y, n),
+    minLat: mercatorLat(tile.y + 1, n),
+  };
+}
+
+function isOnSameTileEdge(a: Position, b: Position, bounds: TileBounds): boolean {
+  const tol = TILE_EDGE_TOLERANCE;
+  const on = (v: number, edge: number) => Math.abs(v - edge) <= tol;
+  const onMinLng = on(a[0], bounds.minLng) && on(b[0], bounds.minLng);
+  const onMaxLng = on(a[0], bounds.maxLng) && on(b[0], bounds.maxLng);
+  const onMinLat = on(a[1], bounds.minLat) && on(b[1], bounds.minLat);
+  const onMaxLat = on(a[1], bounds.maxLat) && on(b[1], bounds.maxLat);
+  return onMinLng || onMaxLng || onMinLat || onMaxLat;
+}
+
+function samePoint(a: Position, b: Position): boolean {
+  return Math.abs(a[0] - b[0]) <= TILE_EDGE_TOLERANCE && Math.abs(a[1] - b[1]) <= TILE_EDGE_TOLERANCE;
+}
+
+// リングの区域外（タイル境界）を沿う線分を除き、真の境界部分を LineString の配列に返す。
+function trueBoundaryLineStrings(ring: Position[], bounds: TileBounds): Position[][] {
+  if (ring.length < 2) {
+    return [];
+  }
+  const closed = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+  const points = closed ? ring.slice(0, -1) : ring;
+  const segmentCount = closed ? points.length : points.length - 1;
+  const polylines: Position[][] = [];
+  let current: Position[] = [];
+  let currentEnd: Position | null = null;
+  const flush = () => {
+    if (current.length >= 2) {
+      polylines.push(current);
+    }
+    current = [];
+    currentEnd = null;
+  };
+  for (let i = 0; i < segmentCount; i += 1) {
+    const a = points[i];
+    const b = points[i + 1 < points.length ? i + 1 : 0];
+    if (isOnSameTileEdge(a, b, bounds)) {
+      flush();
+      continue;
+    }
+    if (currentEnd === null || !samePoint(currentEnd, a)) {
+      flush();
+      current = [a, b];
+    } else {
+      current.push(b);
+    }
+    currentEnd = b;
+  }
+  flush();
+  return polylines;
+}
+
+// タイルにクリップされた XKT001 の作図用ポリゴンを、真の境界の LineString/MultiLineString に変換する。
+export function extractBoundaryLineStrings(
+  geometry: GeoJsonGeometryLike | null | undefined,
+  tile: TileCoords,
+  zoom: number,
+): Position[][] {
+  if (!geometry) {
+    return [];
+  }
+  const bounds = getTileBounds(tile, zoom);
+  const polygons =
+    geometry.type === 'Polygon'
+      ? [geometry.coordinates as Position[][]]
+      : geometry.type === 'MultiPolygon'
+        ? (geometry.coordinates as Position[][][])
+        : [];
+  const polylines: Position[][] = [];
+  for (const polygon of polygons) {
+    for (const ring of polygon) {
+      polylines.push(...trueBoundaryLineStrings(ring, bounds));
+    }
+  }
+  return polylines;
+}
+
 // PolygonとMultiPolygon以外の形状（Point・LineString等）は判定対象外とする。
 export function isPointInGeometry(point: Position, geometry: GeoJsonGeometryLike | null | undefined): boolean {
   if (!geometry) {
@@ -248,6 +355,36 @@ export function isPointInGeometry(point: Position, geometry: GeoJsonGeometryLike
     );
   }
   return false;
+}
+
+// XKT001 の kubun_id=21（都市計画区域）は塗りつぶしに代えて一点鎖線の枠で囲む。
+// タイル境界上の線分（クリップ線分）を除いた真の境界だけを描画するため、
+// 真の境界が混ぜ込まれたタイル境界沿いの線分は LineString に変換して除外する。
+function transformOutlineFeatures(
+  data: GeoJsonFeatureCollectionLike,
+  definition: ReinfolibLayerDefinition,
+  coords: { x: number; y: number; z: number },
+): GeoJsonFeatureLike[] {
+  const features = Array.isArray(data.features) ? data.features : [];
+  const transformed: GeoJsonFeatureLike[] = [];
+  for (const feature of features) {
+    const isOutlineTarget =
+      definition.apiId === 'XKT001' && String(feature?.properties?.kubun_id ?? '') === '21';
+    if (!isOutlineTarget || !feature?.geometry) {
+      transformed.push(feature);
+      continue;
+    }
+    const polylines = extractBoundaryLineStrings(feature.geometry, { x: coords.x, y: coords.y }, coords.z);
+    if (polylines.length === 0) {
+      continue;
+    }
+    const geometry: GeoJsonGeometryLike =
+      polylines.length === 1
+        ? { type: 'LineString', coordinates: polylines[0] }
+        : { type: 'MultiLineString', coordinates: polylines };
+    transformed.push({ ...feature, geometry });
+  }
+  return transformed;
 }
 
 /* ------------------------------------------------------------------------
@@ -672,6 +809,7 @@ class ReinfolibTileLayer extends L.GridLayer {
       .then((data) => {
         if (!this.loadedTiles.has(key)) {
           this.loadedTiles.add(key);
+          data.features = transformOutlineFeatures(data, this.definition, coords);
           L.geoJSON(data, {
             style: (feature) =>
               getReinfolibFeatureStyle(

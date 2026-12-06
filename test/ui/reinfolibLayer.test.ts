@@ -30,6 +30,8 @@ import {
   buildPrintGridHtml,
   getReinfolibFeatureStyle,
   buildReinfolibLegendHtml,
+  extractBoundaryLineStrings,
+  getTileBounds,
   LayerPointInfo,
 } from '../../src/js/reinfolibLayer.js';
 
@@ -509,6 +511,94 @@ describe('getReinfolibFeatureStyle', () => {
     expect(getReinfolibFeatureStyle('XKT023', { plan_name: 'x' }).fillColor).toBe('#874b32');
     expect(getReinfolibFeatureStyle('XKT024', {}).fillColor).toBe('#ffa500');
     expect(getReinfolibFeatureStyle('XKT029', { A33_001: '1' }).fillColor).toBe('#8c564b');
+  });
+});
+
+describe('extractBoundaryLineStrings', () => {
+  const tile = { x: 200, y: 100 };
+  const zoom = 12;
+
+  it('タイル内に収まるポリゴンは真の境界を保持する', () => {
+    const b = getTileBounds(tile, zoom);
+    const polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [b.minLng + 0.05, b.minLat + 0.05],
+          [b.maxLng - 0.05, b.minLat + 0.05],
+          [b.maxLng - 0.05, b.maxLat - 0.05],
+          [b.minLng + 0.05, b.maxLat - 0.05],
+          [b.minLng + 0.05, b.minLat + 0.05],
+        ],
+      ],
+    };
+    const polylines = extractBoundaryLineStrings(polygon, tile, zoom);
+    expect(polylines).toHaveLength(1);
+    expect(polylines[0]).toHaveLength(5);
+  });
+
+  it('タイル境界上の線分は除去され、真の境界だけ残る', () => {
+    const b = getTileBounds(tile, zoom);
+    const polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [b.minLng, b.minLat], // タイル下左コーナー
+          [b.maxLng, b.minLat], // 下辺（タイル境界）
+          [b.maxLng, b.maxLat - 0.2], // 右辺（タイル境界）部分
+          [b.minLng + 0.3, b.minLat + 0.3], // 真の境界
+          [b.minLng, b.minLat + 0.4], // 左辺（タイル境界）部分
+          [b.minLng, b.minLat],
+        ],
+      ],
+    };
+    const polylines = extractBoundaryLineStrings(polygon, tile, zoom);
+    expect(polylines).toHaveLength(1);
+    expect(polylines[0]).toEqual([
+      [b.maxLng, b.maxLat - 0.2],
+      [b.minLng + 0.3, b.minLat + 0.3],
+      [b.minLng, b.minLat + 0.4],
+    ]);
+  });
+
+  it('タイル完全に覆うポリゴン（真の境界がタイル内に無い）は空配列を返す', () => {
+    const b = getTileBounds(tile, zoom);
+    const polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [b.minLng, b.minLat],
+          [b.maxLng, b.minLat],
+          [b.maxLng, b.maxLat],
+          [b.minLng, b.maxLat],
+          [b.minLng, b.minLat],
+        ],
+      ],
+    };
+    expect(extractBoundaryLineStrings(polygon, tile, zoom)).toEqual([]);
+  });
+
+  it('MultiPolygon は全ポリゴンの真の境界を返す', () => {
+    const b = getTileBounds(tile, zoom);
+    const inner = [
+      [b.minLng + 0.2, b.minLat + 0.2],
+      [b.maxLng - 0.2, b.minLat + 0.2],
+      [b.maxLng - 0.2, b.maxLat - 0.2],
+      [b.minLng + 0.2, b.maxLat - 0.2],
+      [b.minLng + 0.2, b.minLat + 0.2],
+    ];
+    const multi = {
+      type: 'MultiPolygon',
+      coordinates: [[inner]],
+    };
+    const polylines = extractBoundaryLineStrings(multi, tile, zoom);
+    expect(polylines).toHaveLength(1);
+    expect(polylines[0]).toHaveLength(5);
+  });
+
+  it('geometry が無い場合は空配列を返す', () => {
+    expect(extractBoundaryLineStrings(null, tile, zoom)).toEqual([]);
+    expect(extractBoundaryLineStrings(undefined, tile, zoom)).toEqual([]);
   });
 });
 
