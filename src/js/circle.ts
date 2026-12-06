@@ -45,22 +45,22 @@ function removeCircle(e: ContextMenuEvent, map: L.Map): void {
   // 削除したい円の内側に含まれるかで対象を判別する。
   let circleCenter: L.LatLng | null = null;
   map.eachLayer((layer) => {
-    const attribution = layer.options.attribution;
-    if (attribution === 'circle' && isInnerCircle(e, layer) && hasLatLng(layer)) {
+    const kind = layer.options.reinfolibKind;
+    if (kind === 'circle' && isInnerCircle(e, layer) && hasLatLng(layer)) {
       circleCenter = layer.getLatLng();
       layer.remove();
     }
-    if (attribution === 'centerMarker' && circleCenter !== null && hasLatLng(layer)) {
+    if (kind === 'centerMarker' && circleCenter !== null && hasLatLng(layer)) {
       if (layer.getLatLng().lat === circleCenter.lat && layer.getLatLng().lng === circleCenter.lng) {
         layer.remove();
       }
     }
-    if (attribution === 'circleTooltip' && circleCenter !== null && hasLatLng(layer)) {
+    if (kind === 'circleTooltip' && circleCenter !== null && hasLatLng(layer)) {
       if (layer.getLatLng().lat === circleCenter.lat && layer.getLatLng().lng === circleCenter.lng) {
         layer.remove();
       }
     }
-    if (attribution === 'measurementPolyline' && circleCenter !== null && hasLatLngs(layer)) {
+    if (kind === 'measurementPolyline' && circleCenter !== null && hasLatLngs(layer)) {
       const center = circleCenter;
       const latlngs: L.LatLng[] = layer.getLatLngs() as L.LatLng[];
       latlngs.forEach((latlng) => {
@@ -74,7 +74,7 @@ function removeCircle(e: ContextMenuEvent, map: L.Map): void {
 
 function measureFromThisCircle(e: ContextMenuEvent, map: L.Map, measurementState: MeasurementState): void {
   map.eachLayer((layer) => {
-    if (hasLatLng(layer) && layer.options.attribution === 'circle' && isInnerCircle(e, layer)) {
+    if (hasLatLng(layer) && layer.options.reinfolibKind === 'circle' && isInnerCircle(e, layer)) {
       measurementState.markers.start = layer.getLatLng();
     }
   });
@@ -85,7 +85,7 @@ function measureFromThisCircle(e: ContextMenuEvent, map: L.Map, measurementState
 
 function measureToThisCircle(e: ContextMenuEvent, map: L.Map, measurementState: MeasurementState): void {
   map.eachLayer((layer) => {
-    if (hasLatLng(layer) && layer.options.attribution === 'circle' && isInnerCircle(e, layer)) {
+    if (hasLatLng(layer) && layer.options.reinfolibKind === 'circle' && isInnerCircle(e, layer)) {
       measurementState.markers.end = layer.getLatLng();
     }
   });
@@ -131,14 +131,14 @@ export function addCircle(
     opacity: 1.0,
     fill: true,
     fillOpacity: 0.05,
-    attribution: 'circle',
+    reinfolibKind: 'circle',
     contextmenu: true,
     contextmenuInheritItems: false,
     contextmenuItems: circleMenuItems,
   };
   const centerMarkerOption = {
     icon,
-    attribution: 'centerMarker',
+    reinfolibKind: 'centerMarker',
     contextmenu: true,
     contextmenuInheritItems: false,
     contextmenuItems: circleMenuItems,
@@ -149,7 +149,7 @@ export function addCircle(
     permanent: boolean;
     content: string;
     className: string;
-    attribution: string;
+    reinfolibKind: string;
     opacity: number;
   }
   const tooltipOption: TooltipOption = {
@@ -158,7 +158,7 @@ export function addCircle(
     permanent: true,
     content: `半径: ${radius}m`,
     className: 'tooltip-visual',
-    attribution: 'circleTooltip',
+    reinfolibKind: 'circleTooltip',
     opacity: 1.0,
   };
 

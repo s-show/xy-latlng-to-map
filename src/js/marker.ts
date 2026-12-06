@@ -22,16 +22,16 @@ export interface MarkerDeps {
   readonly measurementState: MeasurementState;
   readonly icons?: MarkerIconSet;
   readonly title?: string;
-  readonly attribution?: string;
+  readonly reinfolibKind?: string;
   readonly onRemove?: (marker: L.Marker) => void;
   readonly onShowReinfolibInfo?: (latlng: L.LatLng) => void;
 }
 
 function removeSelectedMarker(
   e: ContextMenuItemClickEvent,
-  deps: Pick<MarkerDeps, 'map' | 'measurementState' | 'attribution' | 'onRemove'>,
+  deps: Pick<MarkerDeps, 'map' | 'measurementState' | 'reinfolibKind' | 'onRemove'>,
 ): void {
-  const { map, measurementState, attribution: markerAttribution, onRemove } = deps;
+  const { map, measurementState, reinfolibKind: markerKind, onRemove } = deps;
   const selectedMarkerId: number = L.stamp(e.relatedTarget);
   let markerLatlng: L.LatLng | null = null;
   let removedMarker: L.Marker | null = null;
@@ -66,16 +66,16 @@ function removeSelectedMarker(
     onRemove(removedMarker);
   }
 
-  const removablePolylineAttributions =
-    markerAttribution === 'apiMarker'
+  const removablePolylineKinds =
+    markerKind === 'apiMarker'
       ? new Set(['measurementPolyline'])
       : new Set(['markerPolyline', 'measurementPolyline']);
 
   map.eachLayer((layer): void => {
-    const attribution = layer.options.attribution;
+    const kind = layer.options.reinfolibKind;
     if (
-      typeof attribution === 'string' &&
-      removablePolylineAttributions.has(attribution) &&
+      typeof kind === 'string' &&
+      removablePolylineKinds.has(kind) &&
       markerLatlng !== null &&
       hasLatLngs(layer)
     ) {
@@ -131,8 +131,8 @@ export interface AddMarkerGroupsOptions {
   readonly measurementState: MeasurementState;
   readonly icons?: MarkerIconSet;
   readonly fitBounds?: boolean;
-  readonly markerAttribution?: string;
-  readonly polylineAttribution?: string;
+  readonly markerKind?: string;
+  readonly polylineKind?: string;
   readonly onMarkerRemove?: (marker: L.Marker) => void;
   readonly onShowReinfolibInfo?: (latlng: L.LatLng) => void;
 }
@@ -151,7 +151,7 @@ export function addMarkerGroups(
 ): { readonly markers: L.Marker[]; readonly polylines: L.Polyline[] } {
   const createdMarkers: L.Marker[] = [];
   const createdPolylines: L.Polyline[] = [];
-  const polylineAttribution = options.polylineAttribution ?? 'markerPolyline';
+  const polylineKind = options.polylineKind ?? 'markerPolyline';
 
   groups.forEach((points) => {
     points.forEach(([lat, lng, memo], index) => {
@@ -161,7 +161,7 @@ export function addMarkerGroups(
           measurementState: options.measurementState,
           icons: options.icons,
           title: memo,
-          attribution: options.markerAttribution,
+          reinfolibKind: options.markerKind,
           onRemove: options.onMarkerRemove,
           onShowReinfolibInfo: options.onShowReinfolibInfo,
         }).addTo(map);
@@ -171,7 +171,7 @@ export function addMarkerGroups(
       if (style.lineColor !== null && next !== undefined) {
         // Leaflet は座標タプルの3番目を高度として扱うため、memo を除いた [緯度, 経度] だけを渡す
         const polyline = L.polyline([[lat, lng], [next[0], next[1]]], {
-          attribution: polylineAttribution,
+          reinfolibKind: polylineKind,
           color: style.lineColor,
         }).addTo(map);
         createdPolylines.push(polyline);
@@ -201,12 +201,12 @@ export function createMarker(
   const icons = deps.icons ?? defaultMarkers;
   const baseIcon = icons[color];
   const icon = getScaledIcon(baseIcon, getZoomScale());
-  const attribution = deps.attribution ?? 'marker';
+  const kind = deps.reinfolibKind ?? 'marker';
   const onRemoveHandler = (e: ContextMenuItemClickEvent) =>
     removeSelectedMarker(e, {
       map: deps.map,
       measurementState: deps.measurementState,
-      attribution,
+      reinfolibKind: kind,
       onRemove: deps.onRemove,
     });
 
@@ -242,7 +242,7 @@ export function createMarker(
     }
     const markerOptions = {
       icon,
-      attribution,
+      reinfolibKind: kind,
       contextmenu: true,
       contextmenuInheritItems: false,
       contextmenuItems,
@@ -254,7 +254,7 @@ export function createMarker(
 
   const markerOptions = {
     icon,
-    attribution,
+    reinfolibKind: kind,
     contextmenu: true,
     contextmenuInheritItems: false,
     contextmenuItems: [

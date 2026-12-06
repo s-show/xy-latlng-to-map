@@ -60,7 +60,7 @@ export function measureLength(
       renderer: L.svg(),
       weight: baseWeight / zoom,
       color: '#696969',
-      attribution: 'measurementPolyline',
+      reinfolibKind: 'measurementPolyline',
     },
   );
   polyline.arrowheads({
@@ -76,8 +76,8 @@ export function measureLength(
       content: `距離: ${distanceMeters}m`,
       direction: 'center',
       permanent: true,
-      attribution: 'measurementTooltip',
-    } as L.TooltipOptions & { attribution: string },
+      reinfolibKind: 'measurementTooltip',
+    } as L.TooltipOptions & { reinfolibKind: string },
   );
   polyline.bindTooltip(polylineTooltip);
   state.markers.start = null;
