@@ -35,6 +35,8 @@ import {
   TILE_CLIP_BUFFER,
   splitClippedFeatures,
   getReinfolibRenderStyle,
+  ensureReinfolibPatternDefs,
+  REINFOLIB_PATTERN_IDS,
   LayerPointInfo,
 } from '../../src/js/reinfolibLayer.js';
 
@@ -509,11 +511,72 @@ describe('getReinfolibFeatureStyle', () => {
     expect(style.fillOpacity).toBe(0.3);
   });
 
-  it('XKT014/023/024/029 は単色で返す', () => {
-    expect(getReinfolibFeatureStyle('XKT014', { fire_prevention_ja: '防火地域' }).fillColor).toBe('#ff0066');
-    expect(getReinfolibFeatureStyle('XKT023', { plan_name: 'x' }).fillColor).toBe('#874b32');
+  it('XKT014 は防火地域・準防火地域ごとに斜線パターンで塗る', () => {
+    expect(getReinfolibFeatureStyle('XKT014', { fire_prevention_ja: '防火地域' })).toEqual({
+      color: '#ff0066',
+      weight: 1,
+      fillColor: `url(#${REINFOLIB_PATTERN_IDS.fireProtection})`,
+      fillOpacity: 1,
+    });
+    expect(getReinfolibFeatureStyle('XKT014', { fire_prevention_ja: '準防火地域' })).toEqual({
+      color: '#ff0066',
+      weight: 1,
+      fillColor: `url(#${REINFOLIB_PATTERN_IDS.quasiFireProtection})`,
+      fillOpacity: 1,
+    });
+  });
+
+  it('XKT014 で区分が未知の場合は単色にフォールバックする', () => {
+    expect(getReinfolibFeatureStyle('XKT014', { fire_prevention_ja: '未登録区分' }).fillColor).toBe('#ff0066');
+  });
+
+  it('XKT023 は斜め格子パターンで塗る', () => {
+    expect(getReinfolibFeatureStyle('XKT023', { plan_name: 'x' })).toMatchObject({
+      color: '#874b32',
+      fillColor: `url(#${REINFOLIB_PATTERN_IDS.districtPlan})`,
+      fillOpacity: 1,
+    });
+  });
+
+  it('XKT024 は単色で返す', () => {
     expect(getReinfolibFeatureStyle('XKT024', {}).fillColor).toBe('#ffa500');
-    expect(getReinfolibFeatureStyle('XKT029', { A33_001: '1' }).fillColor).toBe('#8c564b');
+  });
+
+  it.each([
+    // [現象の種類, 区域区分, 期待色]
+    [1, 2, '#fb684c'], // 急傾斜地の崩壊・特別警戒区域(指定済)
+    [1, 1, '#ffed4c'], // 急傾斜地の崩壊・警戒区域(指定済)
+    [2, 4, '#c04c63'], // 土石流・特別警戒区域(指定前)
+    [2, 3, '#edd86f'], // 土石流・警戒区域(指定前)
+    [3, 2, '#ca4c95'], // 地すべり・特別警戒区域
+    [3, 1, '#ffb74c'], // 地すべり・警戒区域
+  ])('XKT029 は現象の種類 %s・区域区分 %s を %s で塗る', (kind, zone, color) => {
+    expect(getReinfolibFeatureStyle('XKT029', { A33_001: kind, A33_002: zone })).toEqual({
+      color,
+      weight: 1,
+      fillColor: color,
+      fillOpacity: 0.5,
+    });
+  });
+
+  it('XKT029 で区分が未知の場合は基準色にフォールバックする', () => {
+    expect(getReinfolibFeatureStyle('XKT029', { A33_001: 9, A33_002: 1 }).fillColor).toBe('#8c564b');
+    expect(getReinfolibFeatureStyle('XKT029', { A33_001: 1, A33_002: 9 }).fillColor).toBe('#8c564b');
+  });
+});
+
+describe('ensureReinfolibPatternDefs', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('パターン定義を文書に 1 度だけ追加する', () => {
+    ensureReinfolibPatternDefs(document);
+    ensureReinfolibPatternDefs(document);
+    expect(document.querySelectorAll('#reinfolib-pattern-defs')).toHaveLength(1);
+    for (const id of Object.values(REINFOLIB_PATTERN_IDS)) {
+      expect(document.getElementById(id)?.tagName.toLowerCase()).toBe('pattern');
+    }
   });
 });
 
@@ -595,9 +658,74 @@ describe('splitClippedFeatures / getReinfolibRenderStyle', () => {
 
   it('対象外のレイヤーは図形をそのまま返し、スタイルも従来どおり', () => {
     const feature = { geometry: clippedPolygon(), properties: {} };
-    const features = splitClippedFeatures({ features: [feature] }, 'XKT029', coords);
+    const features = splitClippedFeatures({ features: [feature] }, 'XKT024', coords);
     expect(features).toEqual([feature]);
-    expect(getReinfolibRenderStyle('XKT029', features[0])).toEqual(getReinfolibFeatureStyle('XKT029', {}));
+    expect(getReinfolibRenderStyle('XKT024', features[0])).toEqual(getReinfolibFeatureStyle('XKT024', {}));
+  });
+
+  it('XKT029 はタイル境界ちょうど（バッファ無し）のクリップ線分を除く', () => {
+    const b = getTileBounds(tile, coords.z);
+    const midLng = (b.minLng + b.maxLng) / 2;
+    const midLat = (b.minLat + b.maxLat) / 2;
+    const polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [b.minLng, b.minLat],
+          [b.maxLng, b.minLat],
+          [b.maxLng, b.maxLat],
+          [midLng, b.maxLat],
+          [b.minLng, midLat],
+          [b.minLng, b.minLat],
+        ],
+      ],
+    };
+    const features = splitClippedFeatures(
+      { features: [{ geometry: polygon, properties: { A33_001: 1, A33_002: 1 } }] },
+      'XKT029',
+      coords,
+    );
+    expect(features.map((f) => f.renderRole)).toEqual(['fill', 'outline']);
+    expect(features[1].geometry).toEqual({
+      type: 'LineString',
+      coordinates: [
+        [midLng, b.maxLat],
+        [b.minLng, midLat],
+      ],
+    });
+  });
+
+  it('XKT029 は特別警戒区域を警戒区域より後に描画する', () => {
+    const inner = () => {
+      const b = getTileBounds(tile, coords.z);
+      const dLng = (b.maxLng - b.minLng) / 4;
+      const dLat = (b.maxLat - b.minLat) / 4;
+      return {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [b.minLng + dLng, b.minLat + dLat],
+            [b.maxLng - dLng, b.minLat + dLat],
+            [b.maxLng - dLng, b.maxLat - dLat],
+            [b.minLng + dLng, b.minLat + dLat],
+          ],
+        ],
+      };
+    };
+    const features = splitClippedFeatures(
+      {
+        features: [
+          { geometry: inner(), properties: { A33_005: 'a', A33_002: 2 } },
+          { geometry: inner(), properties: { A33_005: 'b', A33_002: 1 } },
+          { geometry: inner(), properties: { A33_005: 'c', A33_002: 4 } },
+          { geometry: inner(), properties: { A33_005: 'd', A33_002: 3 } },
+        ],
+      },
+      'XKT029',
+      coords,
+    );
+    const fillOrder = features.filter((f) => f.renderRole === 'fill').map((f) => f.properties?.A33_005);
+    expect(fillOrder).toEqual(['b', 'd', 'a', 'c']);
   });
 });
 
@@ -790,7 +918,20 @@ describe('ReinfolibTileLayer ズーム時の図形破棄', () => {
 });
 
 describe('buildReinfolibLegendHtml', () => {
-
+  it('XKT014/XKT023 はパターンで塗った色見本を出力する', () => {
+    const container = document.createElement('div');
+    container.innerHTML = buildReinfolibLegendHtml(['XKT014', 'XKT023']);
+    const items = [...container.querySelectorAll('.reinfolib-legend__item')].map((item) => ({
+      label: item.textContent,
+      fill: item.querySelector('rect')?.getAttribute('fill'),
+      stroke: item.querySelector('rect')?.getAttribute('stroke'),
+    }));
+    expect(items).toEqual([
+      { label: '防火地域', fill: `url(#${REINFOLIB_PATTERN_IDS.fireProtection})`, stroke: '#ff0066' },
+      { label: '準防火地域', fill: `url(#${REINFOLIB_PATTERN_IDS.quasiFireProtection})`, stroke: '#ff0066' },
+      { label: '地区計画', fill: `url(#${REINFOLIB_PATTERN_IDS.districtPlan})`, stroke: '#874b32' },
+    ]);
+  });
 
   it('指定したレイヤー分の凡例を定義順に出力する', () => {
     const html = buildReinfolibLegendHtml(['XKT002', 'XKT029']);
@@ -825,6 +966,23 @@ describe('buildReinfolibLegendHtml', () => {
     const html = buildReinfolibLegendHtml([]);
     expect(html).toContain('凡例');
     expect(html).not.toContain('reinfolib-legend__layer');
+  });
+
+  it('XKT029 は現象の種類ごとに特別警戒区域・警戒区域の色見本を出力する', () => {
+    const container = document.createElement('div');
+    container.innerHTML = buildReinfolibLegendHtml(['XKT029']);
+    const items = [...container.querySelectorAll('.reinfolib-legend__item')].map((item) => ({
+      label: item.textContent,
+      color: (item.querySelector('.reinfolib-legend__swatch') as HTMLElement).style.backgroundColor,
+    }));
+    expect(items).toEqual([
+      { label: '急傾斜地の崩壊（特別警戒区域）', color: 'rgb(251, 104, 76)' },
+      { label: '急傾斜地の崩壊（警戒区域）', color: 'rgb(255, 237, 76)' },
+      { label: '土石流（特別警戒区域）', color: 'rgb(192, 76, 99)' },
+      { label: '土石流（警戒区域）', color: 'rgb(237, 216, 111)' },
+      { label: '地すべり（特別警戒区域）', color: 'rgb(202, 76, 149)' },
+      { label: '地すべり（警戒区域）', color: 'rgb(255, 183, 76)' },
+    ]);
   });
 
   it('属性値をエスケープする', () => {

@@ -59,12 +59,58 @@ export interface ReinfolibFeatureStyle {
   dashArray?: string;
 }
 
+// 不動産情報ライブラリの凡例画像（20px 四方のタイル）を再現した SVG パターン。
+// 地図は SVG レンダラで描画しているため、ポリゴンの fill に url(#id) を指定して塗る。
+export const REINFOLIB_PATTERN_IDS = {
+  // 防火地域: #FF0066 の右上がり斜線（10px 間隔）
+  fireProtection: 'reinfolib-pattern-fire-protection',
+  // 準防火地域: 防火地域と同じ斜線を薄いピンク（#FFAAAA）で
+  quasiFireProtection: 'reinfolib-pattern-quasi-fire-protection',
+  // 地区計画: #864A32・半透明の斜め格子（菱形の連続）
+  districtPlan: 'reinfolib-pattern-district-plan',
+} as const;
+
+const PATTERN_DEFS_ELEMENT_ID = 'reinfolib-pattern-defs';
+
+function stripePatternMarkup(id: string, color: string): string {
+  // x+y=0, 10, 20 の 3 本で 10px 四方を継ぎ目なく覆う
+  return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="10" height="10"><path d="M-5 5L5 -5M-5 15L15 -5M5 15L15 5" fill="none" stroke="${color}" stroke-width="3.2"/></pattern>`;
+}
+
+function crossHatchPatternMarkup(id: string, color: string, opacity: number): string {
+  // x+y=10, 30 と x-y=±10 の斜線で 20px 四方に菱形の格子を作る（1 つの path にして交点の重ね塗りを防ぐ）
+  return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="20" height="20"><path d="M-5 15L15 -5M5 25L25 5M5 -5L25 15M-5 5L15 25" fill="none" stroke="${color}" stroke-opacity="${opacity}" stroke-width="2.8"/></pattern>`;
+}
+
+// 地図・凡例の SVG から url(#id) で参照するパターン定義を文書に 1 度だけ追加する。
+// display:none の SVG 内のパターンは描画されないブラウザがあるため、大きさ 0 で配置する。
+export function ensureReinfolibPatternDefs(doc: Document = document): void {
+  if (doc.getElementById(PATTERN_DEFS_ELEMENT_ID)) {
+    return;
+  }
+  const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('id', PATTERN_DEFS_ELEMENT_ID);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('width', '0');
+  svg.setAttribute('height', '0');
+  svg.style.position = 'absolute';
+  svg.style.overflow = 'hidden';
+  svg.innerHTML = `<defs>${[
+    stripePatternMarkup(REINFOLIB_PATTERN_IDS.fireProtection, '#ff0066'),
+    stripePatternMarkup(REINFOLIB_PATTERN_IDS.quasiFireProtection, '#ffaaaa'),
+    crossHatchPatternMarkup(REINFOLIB_PATTERN_IDS.districtPlan, '#864a32', 0.5),
+  ].join('')}</defs>`;
+  doc.body.appendChild(svg);
+}
+
+const patternFill = (id: string) => `url(#${id})`;
+
 // MLIT 凡例に合わせた色指定。XKT002 は区分ごとの色、XKT001 は kubun_id ごとの色を持つ。
 const FALLBACK_STYLES: Record<ReinfolibApiId, ReinfolibFeatureStyle> = {
   XKT001: { color: '#646464', weight: 1, fillColor: '#c8c8c8', fillOpacity: 0.5 },
   XKT002: { color: '#000000', weight: 1, fillColor: '#c8c8c8', fillOpacity: 0.3 },
   XKT014: { color: '#ff0066', weight: 1, fillColor: '#ff0066', fillOpacity: 0.3 },
-  XKT023: { color: '#874b32', weight: 1, fillColor: '#874b32', fillOpacity: 0.3 },
+  XKT023: { color: '#874b32', weight: 1, fillColor: patternFill(REINFOLIB_PATTERN_IDS.districtPlan), fillOpacity: 1 },
   XKT024: { color: '#000000', weight: 1, fillColor: '#ffa500', fillOpacity: 0.3 },
   XKT029: { color: '#8c564b', weight: 1, fillColor: '#8c564b', fillOpacity: 0.3 },
 };
@@ -74,6 +120,22 @@ const XKT001_STYLES: Record<string, ReinfolibFeatureStyle> = {
   '21': { color: '#646464', weight: 2, fill: false, dashArray: '10 3 2 3' },
   '22': { color: '#ffa0e6', weight: 1, fillColor: '#fffbae', fillOpacity: 0.5 },
   '23': { color: '#ffa0e6', weight: 1, fillColor: '#dcdcdc', fillOpacity: 0.5 },
+};
+
+// XKT014 は fire_prevention_ja で防火地域・準防火地域を区別する。
+const XKT014_STYLES: Record<string, ReinfolibFeatureStyle> = {
+  防火地域: {
+    color: '#ff0066',
+    weight: 1,
+    fillColor: patternFill(REINFOLIB_PATTERN_IDS.fireProtection),
+    fillOpacity: 1,
+  },
+  準防火地域: {
+    color: '#ff0066',
+    weight: 1,
+    fillColor: patternFill(REINFOLIB_PATTERN_IDS.quasiFireProtection),
+    fillOpacity: 1,
+  },
 };
 
 const XKT002_STYLES: Record<string, ReinfolibFeatureStyle> = Object.fromEntries(
@@ -97,6 +159,31 @@ const XKT002_STYLES: Record<string, ReinfolibFeatureStyle> = Object.fromEntries(
   ]),
 );
 
+// XKT029（土砂災害警戒区域）は現象の種類（A33_001）× 警戒区域/特別警戒区域（A33_002）で塗り分ける。
+// A33_002 は 1・3 が警戒区域、2・4 が特別警戒区域（指定済/指定前の違い）。
+const XKT029_COLORS: Record<string, { special: string; warning: string }> = {
+  '1': { special: '#fb684c', warning: '#ffed4c' }, // 急傾斜地の崩壊
+  '2': { special: '#c04c63', warning: '#edd86f' }, // 土石流
+  '3': { special: '#ca4c95', warning: '#ffb74c' }, // 地すべり
+};
+
+const XKT029_FILL_OPACITY = 0.5;
+
+export function isSedimentSpecialWarningArea(properties: Record<string, unknown> | null | undefined): boolean {
+  const zone = String(properties?.A33_002 ?? '');
+  return zone === '2' || zone === '4';
+}
+
+function getXkt029Style(props: Record<string, unknown>): ReinfolibFeatureStyle | undefined {
+  const colors = XKT029_COLORS[String(props.A33_001 ?? '')];
+  const zone = String(props.A33_002 ?? '');
+  if (!colors || !['1', '2', '3', '4'].includes(zone)) {
+    return undefined;
+  }
+  const color = isSedimentSpecialWarningArea(props) ? colors.special : colors.warning;
+  return { color, weight: 1, fillColor: color, fillOpacity: XKT029_FILL_OPACITY };
+}
+
 // MLIT 凡例に合わせた属性ごとのスタイルを返す。未知の区分はレイヤー基準色にフォールバックする。
 export function getReinfolibFeatureStyle(
   apiId: ReinfolibApiId,
@@ -113,6 +200,16 @@ export function getReinfolibFeatureStyle(
     if (style) {
       return style;
     }
+  } else if (apiId === 'XKT014') {
+    const style = XKT014_STYLES[String(props.fire_prevention_ja ?? '')];
+    if (style) {
+      return style;
+    }
+  } else if (apiId === 'XKT029') {
+    const style = getXkt029Style(props);
+    if (style) {
+      return style;
+    }
   }
   return FALLBACK_STYLES[apiId];
 }
@@ -124,6 +221,8 @@ export interface ReinfolibLegendEntry {
   fillOpacity: number;
   // true の場合は塗り潰しではなく一点鎖線の枠で表示する。
   outline?: boolean;
+  // 指定した場合は REINFOLIB_PATTERN_IDS のパターンで塗る。
+  pattern?: string;
 }
 
 // MLIT 凡例に合わせた凡例エントリ。
@@ -148,10 +247,52 @@ export const REINFOLIB_LEGEND_ENTRIES: Record<ReinfolibApiId, ReinfolibLegendEnt
     ['工業地域', '#ccffff'],
     ['工業専用地域', '#33ccff'],
   ].map(([label, color]) => ({ label, color, borderColor: '#000000', fillOpacity: 0.3 })),
-  XKT014: [{ label: '防火・準防火地域', color: '#ff0066', borderColor: '#ff0066', fillOpacity: 0.3 }],
-  XKT023: [{ label: '地区計画', color: '#874b32', borderColor: '#874b32', fillOpacity: 0.3 }],
+  XKT014: [
+    {
+      label: '防火地域',
+      color: '#ff0066',
+      borderColor: '#ff0066',
+      fillOpacity: 1,
+      pattern: REINFOLIB_PATTERN_IDS.fireProtection,
+    },
+    {
+      label: '準防火地域',
+      color: '#ffaaaa',
+      borderColor: '#ff0066',
+      fillOpacity: 1,
+      pattern: REINFOLIB_PATTERN_IDS.quasiFireProtection,
+    },
+  ],
+  XKT023: [
+    {
+      label: '地区計画',
+      color: '#874b32',
+      borderColor: '#874b32',
+      fillOpacity: 1,
+      pattern: REINFOLIB_PATTERN_IDS.districtPlan,
+    },
+  ],
   XKT024: [{ label: '高度利用地区', color: '#ffa500', borderColor: '#000000', fillOpacity: 0.3 }],
-  XKT029: [{ label: '土砂災害警戒区域', color: '#8c564b', borderColor: '#8c564b', fillOpacity: 0.3 }],
+  XKT029: (
+    [
+      ['急傾斜地の崩壊', '1'],
+      ['土石流', '2'],
+      ['地すべり', '3'],
+    ] as const
+  ).flatMap(([label, code]) => [
+    {
+      label: `${label}（特別警戒区域）`,
+      color: XKT029_COLORS[code].special,
+      borderColor: XKT029_COLORS[code].special,
+      fillOpacity: XKT029_FILL_OPACITY,
+    },
+    {
+      label: `${label}（警戒区域）`,
+      color: XKT029_COLORS[code].warning,
+      borderColor: XKT029_COLORS[code].warning,
+      fillOpacity: XKT029_FILL_OPACITY,
+    },
+  ]),
 };
 
 // ON になっている不動産情報ライブラリレイヤーの凡例 HTML を組み立てる。
@@ -166,6 +307,8 @@ export function buildReinfolibLegendHtml(apiIds: ReinfolibApiId[]): string {
         .map((entry) => {
           const swatch = entry.outline
             ? `<svg class="reinfolib-legend__swatch reinfolib-legend__swatch--outline" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" fill="none" stroke="${escapeHtml(entry.borderColor)}" stroke-width="2" stroke-dasharray="5 2 1.5 2"/></svg>`
+            : entry.pattern
+            ? `<svg class="reinfolib-legend__swatch reinfolib-legend__swatch--outline" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1" y="1" width="14" height="14" fill="url(#${escapeHtml(entry.pattern)})" stroke="${escapeHtml(entry.borderColor)}" stroke-width="2"/></svg>`
             : `<span class="reinfolib-legend__swatch" style="background-color: ${escapeHtml(entry.color)}; border-color: ${escapeHtml(entry.borderColor)}; opacity: ${entry.fillOpacity};"></span>`;
           return `<li class="reinfolib-legend__item">${swatch}<span class="reinfolib-legend__label">${escapeHtml(entry.label)}</span></li>`;
         })
@@ -329,17 +472,19 @@ function trueBoundaryLineStrings(ring: Position[], bounds: TileBounds, tol: Edge
   return polylines;
 }
 
-// タイルにクリップされた XKT001 の作図用ポリゴンを、真の境界の LineString/MultiLineString に変換する。
+// タイルにクリップされた作図用ポリゴンを、真の境界の LineString/MultiLineString に変換する。
+// buffer はクリップ矩形がタイルより外側にはみ出す量（タイル幅に対する割合）。
 export function extractBoundaryLineStrings(
   geometry: GeoJsonGeometryLike | null | undefined,
   tile: TileCoords,
   zoom: number,
+  buffer: number = TILE_CLIP_BUFFER,
 ): Position[][] {
   if (!geometry) {
     return [];
   }
   // クリップ線分はバッファ分外側の矩形上にあるため、その矩形で判定する。
-  const bounds = getTileBounds(tile, zoom, TILE_CLIP_BUFFER);
+  const bounds = getTileBounds(tile, zoom, buffer);
   const tileBounds = getTileBounds(tile, zoom);
   const tol: EdgeTolerance = {
     lng: (tileBounds.maxLng - tileBounds.minLng) * TILE_EDGE_TOLERANCE_RATIO,
@@ -376,9 +521,24 @@ export function isPointInGeometry(point: Position, geometry: GeoJsonGeometryLike
   return false;
 }
 
-// 5/4096 のバッファ付きでクリップされた図形を返すことを実測で確認したレイヤー。
-// XKT029 などはクリップ方式が異なるため対象外とし、受け取った図形をそのまま描画する。
-const CLIP_OUTLINE_API_IDS: ReadonlySet<ReinfolibApiId> = new Set<ReinfolibApiId>(['XKT001', 'XKT002', 'XKT014']);
+// クリップ方式を実測で確認したレイヤーと、そのクリップ矩形のはみ出し量。
+// XKT001/002/014 は 5/4096 のバッファ付き、XKT029 はタイル境界ちょうど（バッファ無し）でクリップされる。
+// ここに無いレイヤーは受け取った図形をそのまま描画する。
+const CLIP_BUFFER_BY_API_ID: Partial<Record<ReinfolibApiId, number>> = {
+  XKT001: TILE_CLIP_BUFFER,
+  XKT002: TILE_CLIP_BUFFER,
+  XKT014: TILE_CLIP_BUFFER,
+  XKT029: 0,
+};
+
+// 特別警戒区域は警戒区域の内側に重なって指定されるため、後から描いて上に重ねる（同順位は元の順序を保つ）。
+function orderFeaturesForDrawing(features: GeoJsonFeatureLike[], apiId: ReinfolibApiId): GeoJsonFeatureLike[] {
+  if (apiId !== 'XKT029') {
+    return features;
+  }
+  const rank = (feature: GeoJsonFeatureLike) => (isSedimentSpecialWarningArea(feature?.properties) ? 1 : 0);
+  return [...features].sort((a, b) => rank(a) - rank(b));
+}
 
 // 描画時の役割。fill は枠線無しの塗り、outline はクリップ線分を除いた真の境界線のみ。
 export type ReinfolibRenderRole = 'fill' | 'outline';
@@ -395,8 +555,9 @@ export function splitClippedFeatures(
   apiId: ReinfolibApiId,
   coords: { x: number; y: number; z: number },
 ): ReinfolibRenderFeature[] {
-  const features = Array.isArray(data.features) ? data.features : [];
-  if (!CLIP_OUTLINE_API_IDS.has(apiId)) {
+  const features = orderFeaturesForDrawing(Array.isArray(data.features) ? data.features : [], apiId);
+  const buffer = CLIP_BUFFER_BY_API_ID[apiId];
+  if (buffer === undefined) {
     return features;
   }
   const transformed: ReinfolibRenderFeature[] = [];
@@ -410,7 +571,7 @@ export function splitClippedFeatures(
     if (style.fill !== false) {
       transformed.push({ ...feature, renderRole: 'fill' });
     }
-    const polylines = extractBoundaryLineStrings(feature.geometry, { x: coords.x, y: coords.y }, coords.z);
+    const polylines = extractBoundaryLineStrings(feature.geometry, { x: coords.x, y: coords.y }, coords.z, buffer);
     if (polylines.length === 0) {
       continue;
     }
@@ -829,6 +990,7 @@ class ReinfolibTileLayer extends L.GridLayer {
 
   onAdd(map: L.Map): this {
     super.onAdd(map);
+    ensureReinfolibPatternDefs(map.getContainer().ownerDocument);
     this.featureGroup.addTo(map);
     map.on('zoomstart', this.handleZoomStart, this);
     return this;
