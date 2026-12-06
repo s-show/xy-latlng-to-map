@@ -7,3 +7,9 @@ declare global {
 }
 
 export {};
+
+declare module 'leaflet' {
+  interface LayerOptions {
+    reinfolibKind?: string;
+  }
+}

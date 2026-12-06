@@ -126,7 +126,7 @@ describe('createMarkerApiController', () => {
     type MenuItem = { text: string; callback: (e: { relatedTarget?: L.Layer }) => void };
     let apiMarker: L.Marker | null = null;
     map.eachLayer((layer) => {
-      if (layer instanceof L.Marker && layer.options.attribution === 'apiMarker') {
+      if (layer instanceof L.Marker && layer.options.reinfolibKind === 'apiMarker') {
         apiMarker = layer;
       }
     });
