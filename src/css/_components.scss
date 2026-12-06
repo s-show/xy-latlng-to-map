@@ -489,3 +489,8 @@
     border: 1px solid;
   }
 }
+
+// 凡例を住所検索欄から離す
+.leaflet-top .leaflet-control.reinfolib-legend-control {
+  margin-top: 48px;
+}
