@@ -238,9 +238,17 @@ interface GeoJsonGeometryLike {
  * XKT001 都市計画区域（kubun_id=21）の一点鎖線フレーム
  * ---------------------------------------------------------------------- */
 
-// タイル境界上の線分と判定するための許容誤差（度）。タイル境界の座標はタイルに
-// 合わせてクリップされた結果で、手計算のタイル境界とわずかにずれうるため。
-const TILE_EDGE_TOLERANCE = 1e-5;
+// API はベクトルタイルと同じく 4096 分割の座標系で 5 単位分のバッファを付けて
+// 図形をクリップして返す（実測で z11〜z15 とも外側に 5/4096 タイルはみ出す）。
+// そのためクリップ線分はタイル境界ちょうどではなく、このバッファ分外側に現れる。
+export const TILE_CLIP_BUFFER = 5 / 4096;
+
+// クリップ線分と判定する許容誤差（タイル幅に対する割合）。座標は 1/4096 タイル単位に
+// 量子化されているため、その半分以内のずれだけを同一辺とみなす。
+const TILE_EDGE_TOLERANCE_RATIO = 0.5 / 4096;
+
+// 連続する点の同一判定に用いる許容誤差（度）。
+const SAME_POINT_TOLERANCE = 1e-9;
 
 interface TileBounds {
   minLng: number;
@@ -255,32 +263,37 @@ function mercatorLat(yTile: number, tileCount: number): number {
 }
 
 // ワールド系 XYZ タイルの有界矩形（緯度経度）。y は増えるほど緯度が下がる。
-export function getTileBounds(tile: TileCoords, zoom: number): TileBounds {
+// buffer はタイル幅に対する割合で、指定するとその分だけ外側に広げた矩形を返す。
+export function getTileBounds(tile: TileCoords, zoom: number, buffer = 0): TileBounds {
   const n = 2 ** zoom;
   return {
-    minLng: (tile.x / n) * 360 - 180,
-    maxLng: ((tile.x + 1) / n) * 360 - 180,
-    maxLat: mercatorLat(tile.y, n),
-    minLat: mercatorLat(tile.y + 1, n),
+    minLng: ((tile.x - buffer) / n) * 360 - 180,
+    maxLng: ((tile.x + 1 + buffer) / n) * 360 - 180,
+    maxLat: mercatorLat(tile.y - buffer, n),
+    minLat: mercatorLat(tile.y + 1 + buffer, n),
   };
 }
 
-function isOnSameTileEdge(a: Position, b: Position, bounds: TileBounds): boolean {
-  const tol = TILE_EDGE_TOLERANCE;
-  const on = (v: number, edge: number) => Math.abs(v - edge) <= tol;
-  const onMinLng = on(a[0], bounds.minLng) && on(b[0], bounds.minLng);
-  const onMaxLng = on(a[0], bounds.maxLng) && on(b[0], bounds.maxLng);
-  const onMinLat = on(a[1], bounds.minLat) && on(b[1], bounds.minLat);
-  const onMaxLat = on(a[1], bounds.maxLat) && on(b[1], bounds.maxLat);
+interface EdgeTolerance {
+  lng: number;
+  lat: number;
+}
+
+function isOnSameTileEdge(a: Position, b: Position, bounds: TileBounds, tol: EdgeTolerance): boolean {
+  const on = (v: number, edge: number, t: number) => Math.abs(v - edge) <= t;
+  const onMinLng = on(a[0], bounds.minLng, tol.lng) && on(b[0], bounds.minLng, tol.lng);
+  const onMaxLng = on(a[0], bounds.maxLng, tol.lng) && on(b[0], bounds.maxLng, tol.lng);
+  const onMinLat = on(a[1], bounds.minLat, tol.lat) && on(b[1], bounds.minLat, tol.lat);
+  const onMaxLat = on(a[1], bounds.maxLat, tol.lat) && on(b[1], bounds.maxLat, tol.lat);
   return onMinLng || onMaxLng || onMinLat || onMaxLat;
 }
 
 function samePoint(a: Position, b: Position): boolean {
-  return Math.abs(a[0] - b[0]) <= TILE_EDGE_TOLERANCE && Math.abs(a[1] - b[1]) <= TILE_EDGE_TOLERANCE;
+  return Math.abs(a[0] - b[0]) <= SAME_POINT_TOLERANCE && Math.abs(a[1] - b[1]) <= SAME_POINT_TOLERANCE;
 }
 
 // リングの区域外（タイル境界）を沿う線分を除き、真の境界部分を LineString の配列に返す。
-function trueBoundaryLineStrings(ring: Position[], bounds: TileBounds): Position[][] {
+function trueBoundaryLineStrings(ring: Position[], bounds: TileBounds, tol: EdgeTolerance): Position[][] {
   if (ring.length < 2) {
     return [];
   }
@@ -300,7 +313,7 @@ function trueBoundaryLineStrings(ring: Position[], bounds: TileBounds): Position
   for (let i = 0; i < segmentCount; i += 1) {
     const a = points[i];
     const b = points[i + 1 < points.length ? i + 1 : 0];
-    if (isOnSameTileEdge(a, b, bounds)) {
+    if (isOnSameTileEdge(a, b, bounds, tol)) {
       flush();
       continue;
     }
@@ -325,7 +338,13 @@ export function extractBoundaryLineStrings(
   if (!geometry) {
     return [];
   }
-  const bounds = getTileBounds(tile, zoom);
+  // クリップ線分はバッファ分外側の矩形上にあるため、その矩形で判定する。
+  const bounds = getTileBounds(tile, zoom, TILE_CLIP_BUFFER);
+  const tileBounds = getTileBounds(tile, zoom);
+  const tol: EdgeTolerance = {
+    lng: (tileBounds.maxLng - tileBounds.minLng) * TILE_EDGE_TOLERANCE_RATIO,
+    lat: (tileBounds.maxLat - tileBounds.minLat) * TILE_EDGE_TOLERANCE_RATIO,
+  };
   const polygons =
     geometry.type === 'Polygon'
       ? [geometry.coordinates as Position[][]]
@@ -335,7 +354,7 @@ export function extractBoundaryLineStrings(
   const polylines: Position[][] = [];
   for (const polygon of polygons) {
     for (const ring of polygon) {
-      polylines.push(...trueBoundaryLineStrings(ring, bounds));
+      polylines.push(...trueBoundaryLineStrings(ring, bounds, tol));
     }
   }
   return polylines;
@@ -357,22 +376,39 @@ export function isPointInGeometry(point: Position, geometry: GeoJsonGeometryLike
   return false;
 }
 
-// XKT001 の kubun_id=21（都市計画区域）は塗りつぶしに代えて一点鎖線の枠で囲む。
-// タイル境界上の線分（クリップ線分）を除いた真の境界だけを描画するため、
-// 真の境界が混ぜ込まれたタイル境界沿いの線分は LineString に変換して除外する。
-function transformOutlineFeatures(
+// 5/4096 のバッファ付きでクリップされた図形を返すことを実測で確認したレイヤー。
+// XKT029 などはクリップ方式が異なるため対象外とし、受け取った図形をそのまま描画する。
+const CLIP_OUTLINE_API_IDS: ReadonlySet<ReinfolibApiId> = new Set<ReinfolibApiId>(['XKT001', 'XKT002', 'XKT014']);
+
+// 描画時の役割。fill は枠線無しの塗り、outline はクリップ線分を除いた真の境界線のみ。
+export type ReinfolibRenderRole = 'fill' | 'outline';
+
+export interface ReinfolibRenderFeature extends GeoJsonFeatureLike {
+  renderRole?: ReinfolibRenderRole;
+}
+
+// ポリゴンの枠線をそのまま描くとタイル境界（クリップ線分）まで描画されてしまうため、
+// 対象レイヤーのポリゴンは「枠線無しの塗り」と「真の境界だけの線」に分けて描画する。
+// 塗り無しのスタイル（XKT001 の kubun_id=21 の一点鎖線など）は線だけを出力する。
+export function splitClippedFeatures(
   data: GeoJsonFeatureCollectionLike,
-  definition: ReinfolibLayerDefinition,
+  apiId: ReinfolibApiId,
   coords: { x: number; y: number; z: number },
-): GeoJsonFeatureLike[] {
+): ReinfolibRenderFeature[] {
   const features = Array.isArray(data.features) ? data.features : [];
-  const transformed: GeoJsonFeatureLike[] = [];
+  if (!CLIP_OUTLINE_API_IDS.has(apiId)) {
+    return features;
+  }
+  const transformed: ReinfolibRenderFeature[] = [];
   for (const feature of features) {
-    const isOutlineTarget =
-      definition.apiId === 'XKT001' && String(feature?.properties?.kubun_id ?? '') === '21';
-    if (!isOutlineTarget || !feature?.geometry) {
+    const type = feature?.geometry?.type;
+    if (!feature?.geometry || (type !== 'Polygon' && type !== 'MultiPolygon')) {
       transformed.push(feature);
       continue;
+    }
+    const style = getReinfolibFeatureStyle(apiId, feature.properties);
+    if (style.fill !== false) {
+      transformed.push({ ...feature, renderRole: 'fill' });
     }
     const polylines = extractBoundaryLineStrings(feature.geometry, { x: coords.x, y: coords.y }, coords.z);
     if (polylines.length === 0) {
@@ -382,9 +418,24 @@ function transformOutlineFeatures(
       polylines.length === 1
         ? { type: 'LineString', coordinates: polylines[0] }
         : { type: 'MultiLineString', coordinates: polylines };
-    transformed.push({ ...feature, geometry });
+    transformed.push({ ...feature, geometry, renderRole: 'outline' });
   }
   return transformed;
+}
+
+// 描画上の役割に応じて、塗りだけ・線だけのスタイルに絞り込む。
+export function getReinfolibRenderStyle(
+  apiId: ReinfolibApiId,
+  feature: ReinfolibRenderFeature | undefined,
+): L.PathOptions {
+  const style: L.PathOptions = getReinfolibFeatureStyle(apiId, feature?.properties);
+  if (feature?.renderRole === 'fill') {
+    return { ...style, stroke: false };
+  }
+  if (feature?.renderRole === 'outline') {
+    return { ...style, fill: false };
+  }
+  return style;
 }
 
 /* ------------------------------------------------------------------------
@@ -761,6 +812,7 @@ export function createReinfolibInfoHandler(
 class ReinfolibTileLayer extends L.GridLayer {
   private readonly featureGroup = L.featureGroup();
   private readonly loadedTiles = new Set<string>();
+  private loadGeneration = 0;
 
   constructor(
     private readonly baseUrl: string,
@@ -778,15 +830,26 @@ class ReinfolibTileLayer extends L.GridLayer {
   onAdd(map: L.Map): this {
     super.onAdd(map);
     this.featureGroup.addTo(map);
+    map.on('zoomstart', this.handleZoomStart, this);
     return this;
   }
 
   onRemove(map: L.Map): this {
+    map.off('zoomstart', this.handleZoomStart, this);
     super.onRemove(map);
     this.featureGroup.remove();
     this.featureGroup.clearLayers();
     this.loadedTiles.clear();
+    this.loadGeneration += 1;
     return this;
+  }
+
+  // ズームが始まるとタイル境界（タイル座標とズームレベルに依存する）が変わるため、
+  // 過去ズームで抽出した図形は破棄して作り直す。
+  private handleZoomStart(): void {
+    this.loadGeneration += 1;
+    this.loadedTiles.clear();
+    this.featureGroup.clearLayers();
   }
 
   protected createTile(coords: L.Coords, done: L.DoneCallback): HTMLElement {
@@ -797,6 +860,7 @@ class ReinfolibTileLayer extends L.GridLayer {
     // 個々の図形にはポップアップを紐付けない。
     const tile = document.createElement('div');
     const key = `${coords.z}/${coords.x}/${coords.y}`;
+    const generation = this.loadGeneration;
     const url = `${this.baseUrl}/tiles/${this.definition.apiId}/${coords.z}/${coords.x}/${coords.y}`;
 
     fetch(url)
@@ -807,15 +871,17 @@ class ReinfolibTileLayer extends L.GridLayer {
         return response.json();
       })
       .then((data) => {
+        // フェッチ中にズームが始まった場合は生成世代が変わっているので破棄する
+        if (generation !== this.loadGeneration) {
+          done(undefined, tile);
+          return;
+        }
         if (!this.loadedTiles.has(key)) {
           this.loadedTiles.add(key);
-          data.features = transformOutlineFeatures(data, this.definition, coords);
+          data.features = splitClippedFeatures(data, this.definition.apiId, coords);
           L.geoJSON(data, {
             style: (feature) =>
-              getReinfolibFeatureStyle(
-                this.definition.apiId,
-                feature?.properties as Record<string, unknown> | undefined,
-              ),
+              getReinfolibRenderStyle(this.definition.apiId, feature as ReinfolibRenderFeature | undefined),
           }).addTo(this.featureGroup);
         }
         done(undefined, tile);

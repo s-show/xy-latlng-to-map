@@ -32,6 +32,9 @@ import {
   buildReinfolibLegendHtml,
   extractBoundaryLineStrings,
   getTileBounds,
+  TILE_CLIP_BUFFER,
+  splitClippedFeatures,
+  getReinfolibRenderStyle,
   LayerPointInfo,
 } from '../../src/js/reinfolibLayer.js';
 
@@ -514,6 +517,90 @@ describe('getReinfolibFeatureStyle', () => {
   });
 });
 
+describe('splitClippedFeatures / getReinfolibRenderStyle', () => {
+  const coords = { x: 200, y: 100, z: 12 };
+  const tile = { x: coords.x, y: coords.y };
+  // タイル全体を覆い、左上だけ真の境界で欠けたポリゴン（クリップ線分 3 辺 + 真の境界）
+  const clippedPolygon = () => {
+    const c = getTileBounds(tile, coords.z, TILE_CLIP_BUFFER);
+    const midLng = (c.minLng + c.maxLng) / 2;
+    const midLat = (c.minLat + c.maxLat) / 2;
+    return {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [c.minLng, c.minLat],
+          [c.maxLng, c.minLat],
+          [c.maxLng, c.maxLat],
+          [midLng, c.maxLat],
+          [c.minLng, midLat],
+          [c.minLng, c.minLat],
+        ],
+      ],
+    };
+  };
+
+  it.each([
+    ['XKT001', { kubun_id: '22' }],
+    ['XKT001', { kubun_id: '23' }],
+    ['XKT002', { use_area_ja: '商業地域' }],
+    ['XKT014', {}],
+  ] as const)('%s の塗りポリゴンは枠線無しの塗りと真の境界線に分割される', (apiId, properties) => {
+    const features = splitClippedFeatures(
+      { features: [{ type: 'Feature', geometry: clippedPolygon(), properties }] as never },
+      apiId,
+      coords,
+    );
+    expect(features.map((f) => f.renderRole)).toEqual(['fill', 'outline']);
+    expect(features[0].geometry?.type).toBe('Polygon');
+    const c = getTileBounds(tile, coords.z, TILE_CLIP_BUFFER);
+    expect(features[1].geometry).toEqual({
+      type: 'LineString',
+      coordinates: [
+        [(c.minLng + c.maxLng) / 2, c.maxLat],
+        [c.minLng, (c.minLat + c.maxLat) / 2],
+      ],
+    });
+    expect(getReinfolibRenderStyle(apiId, features[0])).toMatchObject({ stroke: false });
+    expect(getReinfolibRenderStyle(apiId, features[1])).toMatchObject({ fill: false });
+  });
+
+  it('XKT001 の都市計画区域（kubun_id=21）は線だけを出力する', () => {
+    const features = splitClippedFeatures(
+      { features: [{ geometry: clippedPolygon(), properties: { kubun_id: '21' } }] },
+      'XKT001',
+      coords,
+    );
+    expect(features.map((f) => f.renderRole)).toEqual(['outline']);
+    expect(getReinfolibRenderStyle('XKT001', features[0])).toMatchObject({ fill: false, dashArray: '10 3 2 3' });
+  });
+
+  it('真の境界がタイル内に無い塗りポリゴンは塗りだけを出力する', () => {
+    const c = getTileBounds(tile, coords.z, TILE_CLIP_BUFFER);
+    const polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [c.minLng, c.minLat],
+          [c.maxLng, c.minLat],
+          [c.maxLng, c.maxLat],
+          [c.minLng, c.maxLat],
+          [c.minLng, c.minLat],
+        ],
+      ],
+    };
+    const features = splitClippedFeatures({ features: [{ geometry: polygon, properties: {} }] }, 'XKT014', coords);
+    expect(features.map((f) => f.renderRole)).toEqual(['fill']);
+  });
+
+  it('対象外のレイヤーは図形をそのまま返し、スタイルも従来どおり', () => {
+    const feature = { geometry: clippedPolygon(), properties: {} };
+    const features = splitClippedFeatures({ features: [feature] }, 'XKT029', coords);
+    expect(features).toEqual([feature]);
+    expect(getReinfolibRenderStyle('XKT029', features[0])).toEqual(getReinfolibFeatureStyle('XKT029', {}));
+  });
+});
+
 describe('extractBoundaryLineStrings', () => {
   const tile = { x: 200, y: 100 };
   const zoom = 12;
@@ -538,7 +625,8 @@ describe('extractBoundaryLineStrings', () => {
   });
 
   it('タイル境界上の線分は除去され、真の境界だけ残る', () => {
-    const b = getTileBounds(tile, zoom);
+    // API のクリップ線分はバッファ分外側の矩形上に現れる
+    const b = getTileBounds(tile, zoom, TILE_CLIP_BUFFER);
     const polygon = {
       type: 'Polygon',
       coordinates: [
@@ -562,7 +650,7 @@ describe('extractBoundaryLineStrings', () => {
   });
 
   it('タイル完全に覆うポリゴン（真の境界がタイル内に無い）は空配列を返す', () => {
-    const b = getTileBounds(tile, zoom);
+    const b = getTileBounds(tile, zoom, TILE_CLIP_BUFFER);
     const polygon = {
       type: 'Polygon',
       coordinates: [
@@ -596,13 +684,114 @@ describe('extractBoundaryLineStrings', () => {
     expect(polylines[0]).toHaveLength(5);
   });
 
+  it('バッファ無しのタイル境界ちょうどに載る線分は真の境界として残す', () => {
+    // API のクリップ線分はバッファ分外側に現れるため、タイル境界ちょうどの線分はクリップ由来ではない
+    const b = getTileBounds(tile, zoom);
+    const c = getTileBounds(tile, zoom, TILE_CLIP_BUFFER);
+    const polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [c.minLng, c.minLat],
+          [c.maxLng, c.minLat],
+          [c.maxLng, c.maxLat],
+          [b.minLng, b.maxLat - 0.01],
+          [b.minLng, b.minLat + 0.01],
+          [c.minLng, c.minLat],
+        ],
+      ],
+    };
+    expect(extractBoundaryLineStrings(polygon, tile, zoom)).toEqual([
+      [
+        [c.maxLng, c.maxLat],
+        [b.minLng, b.maxLat - 0.01],
+        [b.minLng, b.minLat + 0.01],
+        [c.minLng, c.minLat],
+      ],
+    ]);
+  });
+
   it('geometry が無い場合は空配列を返す', () => {
     expect(extractBoundaryLineStrings(null, tile, zoom)).toEqual([]);
     expect(extractBoundaryLineStrings(undefined, tile, zoom)).toEqual([]);
   });
 });
 
+describe('ReinfolibTileLayer ズーム時の図形破棄', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    document.body.innerHTML = '';
+  });
+
+  type LayerInternals = {
+    loadedTiles: Set<string>;
+    featureGroup: { getLayers: () => unknown[] };
+  };
+
+  const internals = (layer: L.Layer): LayerInternals => layer as unknown as LayerInternals;
+
+  const createLayer = () => {
+    document.body.innerHTML = `<div id="map"></div>`;
+    const map = L.map('map', {
+      center: [35.68, 139.76],
+      zoom: 14,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      contextmenu: false,
+      contextmenuItems: [],
+    });
+    const overlays = getReinfolibOverlays('https://proxy.invalid');
+    const layer = Object.values(overlays)[0]!;
+    layer.addTo(map);
+    return { map, layer };
+  };
+
+  it('ズームが始まるとfeatureGroupとloadedTilesをクリアする', async () => {
+    globalThis.fetch = (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ features: [] }),
+    })) as unknown as typeof fetch;
+    const { map, layer } = createLayer();
+    await waitFor(() => {
+      expect(internals(layer).loadedTiles.size).toBeGreaterThan(0);
+    });
+
+    map.fire('zoomstart');
+
+    expect(internals(layer).loadedTiles.size).toBe(0);
+    expect(internals(layer).featureGroup.getLayers()).toHaveLength(0);
+  });
+
+  it('フェッチ中にズームが始まったタイルの図形は追加しない', async () => {
+    let startedFetch = false;
+    let resolveFetch: (value: unknown) => void = () => {};
+    globalThis.fetch = (async () => {
+      startedFetch = true;
+      return new Promise((resolve) => {
+        resolveFetch = resolve;
+      });
+    }) as unknown as typeof fetch;
+    const { map, layer } = createLayer();
+    await waitFor(() => {
+      expect(startedFetch).toBe(true);
+    });
+
+    map.fire('zoomstart');
+    resolveFetch({ ok: true, status: 200, json: async () => ({ features: [] }) });
+    await waitFor(() => {
+      expect(internals(layer).featureGroup.getLayers()).toHaveLength(0);
+    });
+
+    expect(internals(layer).loadedTiles.size).toBe(0);
+  });
+});
+
 describe('buildReinfolibLegendHtml', () => {
+
+
   it('指定したレイヤー分の凡例を定義順に出力する', () => {
     const html = buildReinfolibLegendHtml(['XKT002', 'XKT029']);
     expect(html).toContain('用途地域');
