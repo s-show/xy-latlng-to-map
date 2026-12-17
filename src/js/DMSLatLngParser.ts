@@ -31,7 +31,7 @@ function dms2deg(latlngStr: string) {
   // 丸め処理については、地理院地図が小数点以下6桁で表示されているため、
   // この変換処理でも同じ桁数とする。
   const latlng = extractNumber(latlngStr);
-  let result = new Big(0);
+  let result: Big;
   if (latlng !== false) {
     const deg = new Big(latlng[0]);
     const min = new Big(latlng[1]);
