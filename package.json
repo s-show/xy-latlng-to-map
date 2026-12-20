@@ -27,7 +27,7 @@
     "@jest/globals": "^30.5.2",
     "@playwright/test": "^1.65.2",
     "@testing-library/dom": "^10.4.2",
-    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/jest-dom": "^8.0.0",
     "@types/big.js": "^7.0.0",
     "@types/bootstrap": "^5.2.11",
     "@types/google.maps": "^3.67.0",
